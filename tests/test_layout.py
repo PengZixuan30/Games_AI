@@ -48,8 +48,10 @@ from _helpers.pkg import module_file
 # at the top of the module is 10 lines of it, restoring ``ask_ai``'s @new_thread decorator is one
 # more, and the audit fixes (round ownership, fan-out guard, permission lookup, bot launch checks,
 # extension-unload log, per-AI context totals, colored-row reset) added 248 lines to the hot path
-# that lives here.
-ENTRY_LIMIT = 3589
+# that lives here. The streaming / session / tool-exposure release adds the cross-server
+# delegates, the service attach calls and the close-on-unload wiring; the new modules own the
+# actual logic (ai_stream, session_rpc, session_service, streaming).
+ENTRY_LIMIT = 3710
 
 # Every module the package is allowed to contain, as paths relative to games_ai/. Anything else in
 # the tree is a stray file (a leftover .bak, a scratch script).
@@ -62,11 +64,13 @@ KNOWN_MODULES = {
     "core/logger.py", "core/permission.py",
     "commands/__init__.py", "commands/aibot.py", "commands/clear.py", "commands/data.py",
     "commands/node.py", "commands/settings.py",
-    "cluster/__init__.py", "cluster/cross_server.py", "cluster/websockets_client.py",
+    "cluster/__init__.py", "cluster/ai_stream.py", "cluster/cross_server.py",
+    "cluster/session_rpc.py", "cluster/websockets_client.py",
     "cluster/websockets_server.py", "cluster/ws_command.py",
     "ai/__init__.py", "ai/chat_param.py", "ai/context_table.py", "ai/context_table_data.py",
     "ai/external_skills_loader.py", "ai/games_ai_tool.py", "ai/openai_api.py",
-    "ai/register_extra_plugin.py", "ai/tools_interpreter.py", "ai/tools_stub_files.py",
+    "ai/register_extra_plugin.py", "ai/session_service.py", "ai/streaming.py",
+    "ai/tools_interpreter.py", "ai/tools_stub_files.py",
     "bot/__init__.py", "bot/mineflayer.py", "bot/mineflayer_ai.py", "bot/mineflayer_service_files.py",
     "update/__init__.py", "update/update_round.py", "update/updater.py",
     "ui/__init__.py", "ui/help.py",

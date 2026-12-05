@@ -1,7 +1,7 @@
 # Generated from games_ai/cluster/cross_server.py by tools/build_tool_stubs.py -- do not edit.
 import logging
 from .websockets_client import CrossServerNode as CrossServerNode, PROBE_FOREIGN as PROBE_FOREIGN, PROBE_GAMES_AI as PROBE_GAMES_AI, PROBE_UNREACHABLE as PROBE_UNREACHABLE, probe_hub as probe_hub
-from .websockets_server import CrossServerHub as CrossServerHub, is_port_available as is_port_available
+from .websockets_server import CrossServerHub as CrossServerHub, HUB_FEATURES as HUB_FEATURES, is_port_available as is_port_available
 from _typeshed import Incomplete
 from collections.abc import Iterable
 
@@ -94,6 +94,11 @@ class CrossServerManager:
     def peer_supports(self, name: str, feature: str) -> bool:
         """True when that online peer announced ``feature`` in its hello (see the hub)."""
     @property
+    def hub_features(self) -> tuple:
+        """Optional actions this instance's hub supports (hub side: this build; node: ack)."""
+    def hub_supports(self, feature: str) -> bool:
+        """True when the hub this instance talks to advertised ``feature``."""
+    @property
     def enrolled(self) -> bool:
         """True when this instance holds a token (it may still be refused for other reasons)."""
     @property
@@ -113,3 +118,5 @@ class CrossServerManager:
         """Send to whichever instance owns the link, or handle it here when we own it."""
     def send_to(self, target: str, action: str, message: str = '', data: dict | None = None, *, wait: bool = False, timeout: float = 5.0) -> dict | None:
         """Send one request to a named peer, through whichever side owns the link."""
+    def send_event_to(self, target: str, action: str, message: str = '', data: dict | None = None) -> bool:
+        """Send one targeted, fire-and-forget event through whichever side owns the link."""

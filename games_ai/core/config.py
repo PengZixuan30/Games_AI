@@ -1,3 +1,48 @@
+def parse_peer_access(raw, *, logger=None, prefix: str = "") -> dict:
+    """Normalize ``websocket.peer_access`` into a per-app capability dict.
+
+    Kept here (rather than in the entry module) so the entry only calls one helper and the
+    defaults live next to :class:`SyncPluginConfig`. Invalid entries are dropped with one
+    warning. An existing entry defaults to ``ai: false`` / ``permission: 0``; a missing entry
+    keeps the 9.2b session defaults (all transcript, raw off) and lets AI resolve through the
+    requested player's hub permission (the minimum of the declared and hub levels).
+    """
+    peer_access: dict[str, dict] = {}
+    if not isinstance(raw, dict):
+        if raw and logger is not None:
+            logger.warning(f"{prefix} websocket.peer_access must be an object, ignoring {raw!r}")
+        return peer_access
+    for app_id, entry in raw.items():
+        if not isinstance(app_id, str) or not app_id.strip() or not isinstance(entry, dict):
+            if logger is not None:
+                logger.warning(f"{prefix} Ignoring an invalid websocket.peer_access entry: {app_id!r}")
+            continue
+        sessions = str(entry.get("sessions", "all")).strip().lower()
+        if sessions not in ("all", "none"):
+            if logger is not None:
+                logger.warning(
+                    f"{prefix} websocket.peer_access.{app_id}.sessions must be 'all' or "
+                    f"'none'; using 'all'"
+                )
+            sessions = "all"
+        try:
+            permission = int(entry.get("permission", 0))
+        except (TypeError, ValueError):
+            permission = 0
+        try:
+            max_streams = int(entry.get("max_concurrent_streams", 1))
+        except (TypeError, ValueError):
+            max_streams = 1
+        peer_access[app_id.strip()] = {
+            "ai": bool(entry.get("ai", False)),
+            "permission": max(0, min(permission, 4)),
+            "sessions": sessions,
+            "raw": bool(entry.get("raw", False)),
+            "max_concurrent_streams": max(1, min(max_streams, 8)),
+        }
+    return peer_access
+
+
 class SyncPluginConfig:
     prefix: str = "[GamesAI]"
     allow_permission: int = 3
@@ -24,6 +69,10 @@ class SyncPluginConfig:
     websocket_name: str = ""
     # Extra handshake ids admitted by this hub on top of ``games_ai_mcdr`` / ``mineflayer_bot``.
     websocket_allow_app_id: list[str] = []
+    # Extra capabilities/limits for an admitted external app: ai, permission, sessions,
+    # raw, max_concurrent_streams. Defaults are conservative for AI and open for sessions
+    # (allow_app_id is already a trusted boundary; see docs/cross-server.md).
+    websocket_peer_access: dict = {}
     # Hub side: how long a token the hub issues stays valid, in hours; -1 = unlimited. The
     # value is copied into the node entry when the token is issued, so changing it affects the
     # next issuance only.

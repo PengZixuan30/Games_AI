@@ -21,4 +21,4 @@ from .ai.games_ai_tool import (TOOL_PLUGIN_IDS, TOOL_SCHEMAS, ToolHandler, appen
                                get_tool_schemas_for_perm, item_caculator, modify_custom_tools,
                                modify_skills, packed_plugin_file, read_custom_tools, read_skills,
                                register_bot_tool, register_tool, reload_plugin, reset_all_tools,
-                               setting_timer, write_skills)
+                               schema_fingerprint, setting_timer, tool_inventory, write_skills)

@@ -8,6 +8,18 @@ English  |  [简体中文](../zh_cn/changelog.md)  |  [繁體中文](../zh_tw/ch
 
 </div>
 
+## Version 0.8.2
+
+Streaming transport, stored-session access and the new tool-exposure rules.
+
+- **Streaming requests**: `response_chat_stream()` rebuilds a normal completion from SSE; `ChatParam.request_stream()` handles one request and `stream_response_ai()` runs the full tool/context/persistence round. The in-game `!!ask` path stays non-streaming; `all_ai.<id>.stream` sets usage probing, non-stream fallback and timeout.
+- **CrossServer streaming**: peers can send `ai_request`, receive `ai_stream` events and cancel with `ai_cancel`; `hello_ack.features` advertises `ai_stream`, `session_api` and `tool_call`, so old peers keep working.
+- **Stored sessions**: `games_ai.session_service()` lists and reads persisted conversations; `session_list` / `session_get` / `session_cancel` expose them over CrossServer, with large records chunked and checked by sha256.
+- **AI identity without `peer_access`**: an app admitted by `allow_app_id` can start AI as any player key; the effective level is the smaller of the level it declares and that player's hub permission. An explicit `peer_access` entry can still set `ai:false` or cap the level.
+- **Session permissions**: an `allow_app_id` service reads sessions by default but `raw` stays off; nodes and players keep their own permission rules, and a client-node in-process caller uses a hub proxy.
+- **Tool exposure**: hub-marked tools always win, peer-uploaded unmarked tools win over same-named hub unmarked tools, and hub unmarked tools are the fallback. Each conversation stores a tool inventory snapshot and injects one concise English `user` note when tools change.
+- **Storage and docs**: `ChatHistoryStore` now uses one long-lived SQLite connection; the trilingual cross-server, tools and configuration pages document `features`, `peer_access`, `stream` and the new tool scope.
+
 ## Version 0.8.1
 
 A fix release for the self-updater. **An instance running 0.8.0 or 0.8.0-SNAPSHOT has to install 0.8.1 by hand once** (`!!MCDR plugin install -U -y games_ai`), because the broken self-loader is the very code that would have to perform a self-update; after that one manual install, self-updates work again.
@@ -139,6 +151,8 @@ This release is about **cross-server linking**: several MCDR instances can form 
 - **Instance name**: an empty `websocket.name` is derived from the instance directory (`<directory>-<first 6 digits of a path hash>`); set it explicitly to pin the name inside the cluster.
 - Only the hub has to expose a port. Tokens travel in plaintext (the hub stores only their `sha256` hash); **the plugin itself only ever listens in plain `ws://`**, so behind the internet the tunnel or reverse proxy has to terminate TLS (point the client's `uri` at the proxy's `wss://`; a `wss://` uri can only be a client).
 - **Python 3.12 or newer**: the code uses PEP 701 f-strings (a string of the same quote type nested inside an f-string expression, e.g. `f"{server.rtr("games_ai...")}"`), which only the 3.12+ parser accepts. That was already true of the code; the READMEs, the Testing pages and the check at the top of the entry module now say 3.12 instead of 3.11. No friendlier message is possible from inside the module: an interpreter that cannot parse the file never runs a line of it.
+
+- **Entry module size**: after the streaming/session/tool wiring the entry module stands at **3693 lines**; the per-feature logic lives in the new `ai/streaming.py`, `ai/session_service.py`, `cluster/ai_stream.py` and `cluster/session_rpc.py` modules.
 
 ## Version 0.7.3
 

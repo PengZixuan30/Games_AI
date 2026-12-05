@@ -16,6 +16,7 @@ import types
 
 import pytest
 
+from _helpers.wait import wait_until
 from games_ai.ai import openai_api
 
 
@@ -114,7 +115,9 @@ def test_a_real_400_request_lands_in_the_mcdr_logger(bridge, bad_request_server)
         client.chat.completions.create(model="m", messages=[{"role": "user", "content": "hi"}])
     except Exception:
         pass                       # the request failing is what this suite wants
-    time.sleep(0.2)
+    # The SDK logs the request line while the call is in flight; wait for the bridge handler
+    # instead of assuming one fixed sleep is enough on a slow/loaded machine.
+    wait_until(lambda: any("HTTP Request" in line for line in bridge.sink.lines), timeout=3.0)
 
     request_lines = [l for l in bridge.sink.lines if "HTTP Request" in l]
     escaped = [l for l in bridge.root.lines if "HTTP Request" in l]

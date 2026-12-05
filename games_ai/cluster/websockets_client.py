@@ -71,7 +71,7 @@ PROTOCOL_VERSION = 1
 # What this build understands, announced in the hello frame so a hub can tell whether it may
 # hand this instance an update order. Purely additive: an older hub ignores the field, and an
 # older node does not send it -- which is exactly how the hub recognizes "cannot be ordered".
-FEATURES = ("update_order",)
+FEATURES = ("update_order", "ai_stream", "session_api", "tool_call")
 
 CLOSE_BAD_HANDSHAKE = 4000
 CLOSE_BAD_TOKEN = 4001
@@ -278,6 +278,8 @@ class CrossServerNode:
         self._fatal: str | None = None
         # What the hub said about this node's token, for `!!gamesai node status`.
         self.hub_name = ""
+        # Optional capabilities the hub advertised in hello_ack; empty for an older hub.
+        self.hub_features: tuple = ()
         self.expires_in: int | None = None
         self.enrol_requested = False
         self.issued_token: str | None = None
@@ -311,6 +313,10 @@ class CrossServerNode:
         """The other servers, as the hub last reported them."""
         with self._lock:
             return list(self._peers)
+
+    def hub_supports(self, feature: str) -> bool:
+        """True when the hub advertised ``feature`` in its hello_ack."""
+        return str(feature) in self.hub_features
 
     @property
     def fatal_error(self) -> str | None:
@@ -428,6 +434,9 @@ class CrossServerNode:
             return False
 
         self.hub_name = str(ack.get("hub") or "")
+        raw_features = ack.get("features")
+        self.hub_features = (tuple(str(item) for item in raw_features if isinstance(item, str))
+                             if isinstance(raw_features, list) else ())
         expires_in = ack.get("expires_in")
         self.expires_in = int(expires_in) if isinstance(expires_in, (int, float)) else None
         issued = ack.get("token")
@@ -561,6 +570,23 @@ class CrossServerNode:
             with self._lock:
                 self._pending.pop(msg["request_id"], None)
 
+    def send_event(self, target: str | None, action: str, message: str = "",
+                   data: dict | None = None) -> bool:
+        """Send one fire-and-forget ``event`` frame; returns False when it could not be sent."""
+        connection = self._conn
+        if connection is None:
+            return False
+        msg = {
+            "type": "event",
+            "request_id": self._next_rid(),
+            "source": self.name,
+            "target": target,
+            "action": action,
+            "message": message,
+            "data": data or {},
+        }
+        return self._send_json(connection, msg)
+
     def _send_json(self, connection: ClientConnection, msg: dict) -> bool:
         """Send one frame, never one that is over the limit the other side enforces.
 
@@ -624,6 +650,24 @@ class CrossServerNode:
                     "session": data.get("session"),
                     "text": (f"[GamesAI] this output was too large to stream "
                              f"({size} bytes); see the log on the instance that produced it"),
+                },
+            }
+        if action in ("ai_stream", "session_chunk"):
+            data = msg.get("data") if isinstance(msg.get("data"), dict) else {}
+            return {
+                "type": msg.get("type") or "event",
+                "request_id": msg.get("request_id"),
+                "source": msg.get("source"),
+                "target": msg.get("target"),
+                "action": action,
+                "message": "",
+                "data": {
+                    "stream_id": data.get("stream_id"),
+                    "client_request_id": data.get("client_request_id"),
+                    "seq": data.get("seq", 0),
+                    "kind": "error",
+                    "ok": False,
+                    "error": f"a streamed frame was too large to send ({size} bytes)",
                 },
             }
         return None

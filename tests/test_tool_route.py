@@ -344,7 +344,14 @@ def test_a_true_scope_tool_runs_on_the_hub(cluster, new_param):
         "nothing was recorded on the client's side"
 
 
-def test_a_tool_the_origin_lacks_fails_with_a_clear_string(cluster, new_param):
+def test_a_hub_only_unmarked_tool_is_the_fallback(cluster, new_param):
+    """A tool only the hub has still reaches a remote player, and runs on the hub.
+
+    This is deliberately different from the old behavior: the hub's unmarked tools are a
+    fallback for names the current peer did not upload. A name the peer *did* upload wins
+    (see test_a_false_scope_tool_runs_on_the_origin), so built-in player-side tools still
+    read the player's own server.
+    """
     a, b = cluster.a, cluster.b
     session_c = b._remote_sessions.new(FakeSource("Steve", permission=3))
     source_c = remote_source(a, "Steve", 3, session=session_c,
@@ -353,13 +360,11 @@ def test_a_tool_the_origin_lacks_fails_with_a_clear_string(cluster, new_param):
     param_c.tool_call(source_c, [FakeToolCall("probe_hub_only", {}, "call-c")])
     text_c = tool_result(param_c)
 
-    assert "probe_hub_only" in text_c, f"the answer names the missing tool: {text_c}"
-    assert "does not provide" in text_c, f"and says this server does not provide it: {text_c}"
+    assert "from host-a" in text_c, f"the hub ran its own fallback tool: {text_c}"
     assert tool_message(param_c).get("tool_call_id") == "call-c", \
         f"the AI loop kept its tool message: {tool_message(param_c)}"
-    assert not ran("host-a", "probe_hub_only"), \
-        f"the hub did not silently run the tool itself: {STARTED}"
-    assert not ran("host-b", "probe_hub_only"), f"the client did not run it either: {STARTED}"
+    assert ran("host-a", "probe_hub_only"), f"the hub executed it: {STARTED}"
+    assert not ran("host-b", "probe_hub_only"), f"nothing was routed to the client: {STARTED}"
 
 
 def test_a_tool_only_the_client_has_is_routed_to_it(cluster, new_param):
@@ -497,8 +502,8 @@ def test_what_the_model_is_offered(probes):
         f"the hub's own hub-bound tools are offered: {sorted(names)}"
     assert {"probe_position", "probe_client_only", "get_player_position"} <= set(names), \
         f"the origin's own tools are offered: {sorted(names)}"
-    assert "probe_hub_only" not in names, \
-        f"a tool neither side can run is never offered: {sorted(names)}"
+    assert "probe_hub_only" in names, \
+        f"the hub's unmarked tool is the fallback for a name the origin lacks: {sorted(names)}"
     assert len(names) == len(set(names)), f"no tool name is offered twice: {sorted(names)}"
     assert ("ai_write_data" not in {s["function"]["name"]
                                     for s in tools_a.get_request_tool_schemas(1, uploaded_b)}

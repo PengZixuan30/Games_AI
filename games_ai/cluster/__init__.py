@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     # What a type checker reads instead of the runtime ``__getattr__`` below; it never runs, so
     # the dependency gate is untouched (see the package docstring). The duplicated names are
     # declared once, from the same module the runtime resolves them from.
-    from . import cross_server, websockets_client, websockets_server
+    from . import ai_stream, cross_server, session_rpc, websockets_client, websockets_server
     from .cross_server import MODE_CLIENT, MODE_LOCAL, MODE_SERVER, CrossServerManager
     from .websockets_client import (APP_ID, APP_ID_BOT, PROBE_GAMES_AI, PROBE_UNREACHABLE,
                                     CrossServerNode, probe_hub_detail, token_fingerprint)
@@ -45,11 +45,13 @@ _LAZY_NAMES = {
     "is_port_available": "websockets_server",
 }
 #: The same modules by name: ``from .cluster import cross_server``.
-_LAZY_MODULES = {"cross_server", "websockets_client", "websockets_server"}
+_LAZY_MODULES = {"ai_stream", "cross_server", "session_rpc", "websockets_client",
+                 "websockets_server"}
 
 __all__ = [
     # the modules
-    "cross_server", "websockets_client", "websockets_server", "ws_command",
+    "ai_stream", "cross_server", "session_rpc", "websockets_client", "websockets_server",
+    "ws_command",
     # the names that need nothing third-party
     "REMOTE_CONSOLE_LEVEL", "ROUTE_CLUSTER", "ROUTE_LOCAL", "ROUTE_SERVER", "SessionRegistry",
     "WebSocketCommandSource", "decode_text", "encode_text",

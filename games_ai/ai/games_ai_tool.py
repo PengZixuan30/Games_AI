@@ -2,7 +2,7 @@ from mcdreforged.command.command_source import CommandSource
 
 from dataclasses import dataclass
 from typing import Callable, ParamSpec, TypeVar
-import os, json, re, time
+import hashlib, os, json, re, time
 
 from ..core.config import plugin_config
 from .external_skills_loader import read_external_skills
@@ -175,20 +175,67 @@ def get_request_tool_schemas(perm_level: int, uploaded: list[dict] | None = None
 
     ``uploaded`` is the list a client sent with its request, or None for a request that was
     made here: a local request runs everything itself, so it is offered everything. For a
-    crossing request the hub owns its hub-bound tools (permission-filtered as always) and the
-    origin owns the rest, which is why an uploaded copy never replaces a name the hub already
-    has and a tool neither side has is never advertised.
+    crossing request the precedence is:
+
+    1. the hub's ``execute_in_hub=True`` tools (always hub-bound);
+    2. the origin's uploaded unmarked tools -- these win over a same-named hub unmarked tool,
+       because they describe the server the player is actually on;
+    3. the hub's unmarked tools as a fallback, only for names neither of the first two provided.
+
+    A name offered twice can only have one execution side, so dedup is by function name. The
+    origin's ``execute_in_hub=True`` tools never appear here: its uploader already excludes them,
+    and they must run on the hub rather than on the origin.
     """
     if uploaded is None:
         return get_tool_schemas_for_perm(perm_level)
-    schemas = get_hub_tool_schemas_for_perm(perm_level)
+    schemas = list(get_hub_tool_schemas_for_perm(perm_level))
     known = {_schema_name(schema) for schema in schemas}
     for schema in uploaded:
         name = _schema_name(schema)
         if name and name not in known:
             schemas.append(schema)
             known.add(name)
+    for schema in get_local_tool_schemas_for_perm(perm_level):
+        name = _schema_name(schema)
+        if name and name not in known:
+            schemas.append(schema)
+            known.add(name)
     return schemas
+
+
+def schema_fingerprint(schema) -> str:
+    """A stable short fingerprint of one tool schema (name/description/parameters included)."""
+    try:
+        payload = json.dumps(schema, sort_keys=True, ensure_ascii=False)
+    except (TypeError, ValueError):
+        payload = str(schema)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def tool_inventory(schemas: list[dict], uploaded_names: set[str] | None = None) -> dict[str, dict]:
+    """Describe the tools the model is about to see, for the conversation's snapshot.
+
+    ``origin`` is the side that would execute the tool under the request precedence: a hub-bound
+    tool (or a name the origin did not upload) is ``hub``; an uploaded unmarked name is ``peer``.
+    The hash covers the whole schema so a changed description or parameter marks it as changed.
+    """
+    uploaded = set(uploaded_names or ())
+    inventory: dict[str, dict] = {}
+    for schema in schemas:
+        name = _schema_name(schema)
+        if not name:
+            continue
+        handler = get_tool_handler(name)
+        origin = "hub" if ((handler is not None and handler.execute_in_hub)
+                           or name not in uploaded) else "peer"
+        function = schema.get("function") if isinstance(schema, dict) else None
+        description = str((function or {}).get("description") or "") if isinstance(function, dict) else ""
+        inventory[name] = {
+            "hash": schema_fingerprint(schema),
+            "description": description[:200],
+            "origin": origin,
+        }
+    return inventory
 
 
 def _schema_name(schema) -> str:

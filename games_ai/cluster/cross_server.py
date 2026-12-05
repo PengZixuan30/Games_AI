@@ -37,7 +37,7 @@ from .websockets_client import (
     CrossServerNode,
     probe_hub,
 )
-from .websockets_server import CrossServerHub, is_port_available
+from .websockets_server import HUB_FEATURES, CrossServerHub, is_port_available
 
 MODE_SERVER = "server"
 MODE_CLIENT = "client"
@@ -441,6 +441,21 @@ class CrossServerManager:
         hub = self.hub
         return hub.peer_supports(name, feature) if hub is not None else False
 
+    @property
+    def hub_features(self) -> tuple:
+        """Optional actions this instance's hub supports (hub side: this build; node: ack)."""
+        hub = self.hub
+        if hub is not None:
+            return hub.hub_features
+        node = self.node
+        if node is not None:
+            return tuple(node.hub_features)
+        return ()
+
+    def hub_supports(self, feature: str) -> bool:
+        """True when the hub this instance talks to advertised ``feature``."""
+        return str(feature) in self.hub_features
+
     # ------------------------------------------------------------ enrolment
     @property
     def enrolled(self) -> bool:
@@ -501,3 +516,13 @@ class CrossServerManager:
         if node is not None:
             return node.send(target, action, message, data, wait=wait, timeout=timeout)
         return {"ok": False, "error": "the cross-server link is not running"} if wait else None
+
+    def send_event_to(self, target: str, action: str, message: str = "",
+                      data: dict | None = None) -> bool:
+        """Send one targeted, fire-and-forget event through whichever side owns the link."""
+        hub, node = self.hub, self.node
+        if hub is not None:
+            return hub.send_event(target, action, message, data)
+        if node is not None:
+            return node.send_event(target, action, message, data)
+        return False

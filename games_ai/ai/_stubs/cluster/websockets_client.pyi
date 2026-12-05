@@ -80,6 +80,7 @@ class CrossServerNode:
     _pending: dict[str, tuple[threading.Event, dict]]
     _fatal: str | None
     hub_name: str
+    hub_features: tuple
     expires_in: int | None
     enrol_requested: bool
     issued_token: str | None
@@ -93,6 +94,8 @@ class CrossServerNode:
     @property
     def peers(self) -> list[str]:
         """The other servers, as the hub last reported them."""
+    def hub_supports(self, feature: str) -> bool:
+        """True when the hub advertised ``feature`` in its hello_ack."""
     @property
     def fatal_error(self) -> str | None:
         """Why the node gave up, if it did."""
@@ -117,6 +120,8 @@ class CrossServerNode:
         as ``{"ok": bool, "message": str, "data": dict, "error": str | None}``.
         ``None`` comes back when the frame could not be sent at all.
         '''
+    def send_event(self, target: str | None, action: str, message: str = '', data: dict | None = None) -> bool:
+        """Send one fire-and-forget ``event`` frame; returns False when it could not be sent."""
     def _send_json(self, connection: ClientConnection, msg: dict) -> bool:
         """Send one frame, never one that is over the limit the other side enforces.
 

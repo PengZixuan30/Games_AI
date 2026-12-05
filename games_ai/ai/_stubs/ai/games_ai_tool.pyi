@@ -85,9 +85,25 @@ def get_request_tool_schemas(perm_level: int, uploaded: list[dict] | None = None
 
     ``uploaded`` is the list a client sent with its request, or None for a request that was
     made here: a local request runs everything itself, so it is offered everything. For a
-    crossing request the hub owns its hub-bound tools (permission-filtered as always) and the
-    origin owns the rest, which is why an uploaded copy never replaces a name the hub already
-    has and a tool neither side has is never advertised.
+    crossing request the precedence is:
+
+    1. the hub's ``execute_in_hub=True`` tools (always hub-bound);
+    2. the origin's uploaded unmarked tools -- these win over a same-named hub unmarked tool,
+       because they describe the server the player is actually on;
+    3. the hub's unmarked tools as a fallback, only for names neither of the first two provided.
+
+    A name offered twice can only have one execution side, so dedup is by function name. The
+    origin's ``execute_in_hub=True`` tools never appear here: its uploader already excludes them,
+    and they must run on the hub rather than on the origin.
+    """
+def schema_fingerprint(schema) -> str:
+    """A stable short fingerprint of one tool schema (name/description/parameters included)."""
+def tool_inventory(schemas: list[dict], uploaded_names: set[str] | None = None) -> dict[str, dict]:
+    """Describe the tools the model is about to see, for the conversation's snapshot.
+
+    ``origin`` is the side that would execute the tool under the request precedence: a hub-bound
+    tool (or a name the origin did not upload) is ``hub``; an uploaded unmarked name is ``peer``.
+    The hash covers the whole schema so a changed description or parameter marks it as changed.
     """
 def _schema_name(schema) -> str:
     """The function name of one tool schema (empty for anything that is not a schema)."""

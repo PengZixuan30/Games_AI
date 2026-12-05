@@ -3,17 +3,19 @@ from collections.abc import Callable
 from openai import OpenAI
 import json, datetime, math, threading, time
 
-from .openai_api import response_chat
+from .openai_api import ChatStreamDelta, response_chat, response_chat_stream
+from .streaming import StreamEvent, StreamSink
 from ..core.config import plugin_config
 from ..core import clock, logger
 from . import context_table
 from .context_table import resolve_context_window, resolve_max_output
-from .games_ai_tool import get_request_tool_schemas, get_tool_handler
+from .games_ai_tool import get_request_tool_schemas, get_tool_handler, tool_inventory
 from .external_skills_loader import EXTERNAL_SKILLS_LIST
 from ..cluster.ws_command import WebSocketCommandSource
 
 from mcdreforged.command.command_source import CommandSource
 from mcdreforged.plugin.si.server_interface import ServerInterface
+from openai.types.chat.chat_completion_message import ChatCompletionMessage
 from openai.types.chat.chat_completion_message_function_tool_call import ChatCompletionMessageFunctionToolCall
 
 # ── context management tuning ───────────────────────────────────────────────
@@ -34,6 +36,9 @@ TIME_INJECT_INTERVAL = 20        # rounds between two time injections (the first
 # Ten minutes matches the default of the DSH time-context package this reading is modelled on;
 # it is deliberately not a configuration knob.
 TIME_REFRESH_SECONDS = 600
+# How many tool changes one note may spell out, and how much of a tool description it repeats.
+TOOL_NOTE_MAX_ITEMS = 20
+TOOL_NOTE_DESCRIPTION_CHARS = 200
 CALIBRATION_ALPHA = 0.30
 CALIBRATION_MIN = 0.5
 CALIBRATION_MAX = 3.0
@@ -483,9 +488,9 @@ def _runs_on_origin(handler, source: CommandSource, func_name: str) -> bool:
     """
     if not isinstance(source, WebSocketCommandSource):
         return False
-    if handler is None:
-        return func_name in _uploaded_tool_names(source)
-    return not handler.execute_in_hub
+    if handler is not None and handler.execute_in_hub:
+        return False
+    return func_name in _uploaded_tool_names(source)
 
 
 def dispatch_tool_call(handler, source: CommandSource, ai_prefix: str, func_name: str,
@@ -1754,6 +1759,11 @@ class ChatParam(BasicChatParam):
     additions to the response queue.
     """
 
+    # The tools the model was last told about, as name -> {hash, description, origin}.
+    # ``None`` means "a record written before this existed" (or a new conversation): the first
+    # request establishes the baseline silently instead of announcing every tool as new.
+    _tools_snapshot: dict | None = None
+
     def __init__(
         self,
         server: 'ServerInterface',
@@ -1769,6 +1779,7 @@ class ChatParam(BasicChatParam):
         self._round_lock = threading.Lock()
         self._round_active = False
         self._pending_asks: list[tuple[CommandSource, str]] = []
+        self._tools_snapshot = None
         self.build_openai_client()
 
     def build_openai_client(self) -> None:
@@ -1873,6 +1884,8 @@ class ChatParam(BasicChatParam):
                 # a record written before they existed simply has neither key (see restore).
                 "last_time_read": self._last_time_read,
                 "last_message_at": self._last_message_at,
+                "tools_snapshot": ({"version": 1, "items": _json_safe(self._tools_snapshot)}
+                                   if self._tools_snapshot is not None else None),
             }
 
     def restore(self, record: dict) -> int:
@@ -1893,6 +1906,11 @@ class ChatParam(BasicChatParam):
         usage = stored_usage if isinstance(stored_usage, dict) else {}
         compress = record.get("last_compress")
         raw_usage = usage.get("last_usage")
+        raw_snapshot = record.get("tools_snapshot")
+        snapshot = None
+        if isinstance(raw_snapshot, dict) and isinstance(raw_snapshot.get("items"), dict):
+            snapshot = {str(name): value for name, value in raw_snapshot["items"].items()
+                        if isinstance(value, dict)}
         with self._ctx_lock:
             self.response_list = messages
             self.response_queue = queue
@@ -1911,9 +1929,32 @@ class ChatParam(BasicChatParam):
             self._rounds_since_time = _int_or_zero(record.get("rounds_since_time"))
             self._last_time_read = _epoch_or_none(record.get("last_time_read"))
             self._last_message_at = _epoch_or_none(record.get("last_message_at"))
+            self._tools_snapshot = snapshot
         self._validate_sequence()
         self.refresh_context_estimate()
         return len(self.response_list)
+
+    def session_snapshot(self) -> dict:
+        """A live snapshot for the session API (``to_record`` plus liveness metadata)."""
+        record = self.to_record()
+        return {
+            "record": record,
+            "live": True,
+            "in_round": self.is_round_active(),
+            "snapshot_at": time.time(),
+            "model_id": self.model_id,
+            "rounds_since_time": int(record.get("rounds_since_time") or 0),
+        }
+
+    def session_messages(self, view: str = "transcript") -> list[dict]:
+        """The normalized message list for one session view, taken under the history lock."""
+        del view
+        with self._ctx_lock:
+            return [message_to_json(msg) for msg in self.response_list]
+
+    def restore_session(self, record: dict) -> int:
+        """Explicit alias used by the session service; see :meth:`restore`."""
+        return self.restore(record)
 
     def add_external_message(self, sender: str, text: str, origin: str = "") -> str:
         """Put one message from another user into this conversation.
@@ -1945,7 +1986,8 @@ class ChatParam(BasicChatParam):
         self.forced_add_to_response_list("user", content)
         return "queued"
 
-    def tool_call(self, source: CommandSource, tool_calls: list[ChatCompletionMessageFunctionToolCall]) -> None:
+    def tool_call(self, source: CommandSource, tool_calls: list[ChatCompletionMessageFunctionToolCall],
+                  *, on_result: Callable[[str, str, bool, str], None] | None = None) -> None:
         ai_prefix = self.ai_info.get("ai_name", "")
         for tool_call in tool_calls:
             if self.stop_requested():
@@ -1954,6 +1996,7 @@ class ChatParam(BasicChatParam):
             func_name = tool_call.function.name
             handler = get_tool_handler(func_name)
             self.tool_count += 1
+            ok = False
 
             if handler is None and not _runs_on_origin(handler, source, func_name):
                 result = f"Unknown function: {func_name}"
@@ -1972,6 +2015,11 @@ class ChatParam(BasicChatParam):
 
             self.add_to_response_list("tool", result, args={"tool_call_id": tool_call.id})
             self._log(f"tool_call: {func_name} (tool_count={self.tool_count}, result_chars={len(result)})")
+            if on_result is not None:
+                try:
+                    on_result(str(tool_call.id), func_name, bool(ok), str(result))
+                except Exception:
+                    self._log("tool result callback failed; the tool result is still in the history")
 
     def _time_is_due(self, moment: float) -> bool:
         """Whether this round gets a reading: the first one, every N rounds, or a stale one.
@@ -2047,12 +2095,188 @@ class ChatParam(BasicChatParam):
             preamble.append(_data_message(self.server, data))
         return preamble
 
-    def response_ai(self, source: CommandSource, data: list[tuple[str, str]] | None = None) -> None:
-        # Every caller that did not claim the round through ``try_claim_round`` (``ask_ai``
-        # claims before it comes here; tests call this directly) gets a temporary ownership,
-        # so the round state is released even when any part of the setup below raises. The
-        # body is wrapped as a whole for the same reason: the setup used to sit outside the
-        # try and a failure there left the conversation "running" forever (see is_stopped).
+    def _tool_group_unfinished(self) -> bool:
+        """True when the history ends inside an assistant tool-call group."""
+        messages = self.response_list
+        if not messages:
+            return False
+        index = len(messages) - 1
+        while index >= 0 and _msg_role(messages[index]) == "tool":
+            index -= 1
+        if index < 0:
+            return False
+        message = messages[index]
+        if _msg_role(message) != "assistant":
+            return False
+        calls = _msg_tool_calls(message)
+        if not calls:
+            return False
+        expected = set()
+        for call in calls:
+            call_id = call.get("id") if isinstance(call, dict) else getattr(call, "id", None)
+            if call_id:
+                expected.add(str(call_id))
+        present = set()
+        for follow in messages[index + 1:]:
+            if _msg_role(follow) != "tool":
+                continue
+            call_id = (follow.get("tool_call_id") if isinstance(follow, dict)
+                       else getattr(follow, "tool_call_id", None))
+            if call_id:
+                present.add(str(call_id))
+        return bool(expected - present)
+
+    def _tool_change_message(self, current: dict, added: list[str], removed: list[str],
+                             changed: list[str]) -> str:
+        """One compact, model-facing English note about the tools that changed."""
+        total = len(added) + len(removed) + len(changed)
+        lines = ["Tool inventory changed before this request."]
+        shown = 0
+        for name in added:
+            if shown >= TOOL_NOTE_MAX_ITEMS:
+                break
+            description = str((current.get(name) or {}).get("description") or "")
+            description = description[:TOOL_NOTE_DESCRIPTION_CHARS]
+            lines.append("Added: {}{}".format(name, " — " + description if description else ""))
+            shown += 1
+        for name in removed:
+            if shown >= TOOL_NOTE_MAX_ITEMS:
+                break
+            lines.append("Removed: {}".format(name))
+            shown += 1
+        for name in changed:
+            if shown >= TOOL_NOTE_MAX_ITEMS:
+                break
+            lines.append("Changed: {} — its description or parameters changed.".format(name))
+            shown += 1
+        if total > shown:
+            lines.append("... and {} more.".format(total - shown))
+        return "\n".join(lines)
+
+    def _inject_tool_change_message(self, message: str) -> None:
+        """Put the tool note before the pending question, or at the end after a tool group."""
+        with self._ctx_lock:
+            inserted = False
+            if self.response_list and _msg_role(self.response_list[-1]) == "user":
+                inserted = _insert_before_last_user(self.response_list,
+                                                    {"role": "user", "content": message})
+            if not inserted:
+                self.response_list.append({"role": "user", "content": message})
+            self._ctx_version += 1
+
+    def _sync_tool_inventory(self, ai_tools: list[dict], source: CommandSource) -> None:
+        """Compare the tools offered by this request with the conversation's last snapshot."""
+        current = tool_inventory(ai_tools, _uploaded_tool_names(source))
+        old = self._tools_snapshot
+        if old is None:
+            self._tools_snapshot = current
+            self._log(f"tool inventory baseline established: {len(current)} tool(s)")
+            return
+        added = sorted(set(current) - set(old))
+        removed = sorted(set(old) - set(current))
+        changed = sorted(name for name in set(current) & set(old)
+                         if current[name].get("hash") != old[name].get("hash"))
+        if not (added or removed or changed):
+            return
+        if self._tool_group_unfinished():
+            self._log("tool inventory change deferred until the tool-call group is complete")
+            return
+        message = self._tool_change_message(current, added, removed, changed)
+        self._inject_tool_change_message(message)
+        self._tools_snapshot = current
+        self._log(
+            "tool inventory changed: added={}, removed={}, changed={}".format(
+                len(added), len(removed), len(changed))
+        )
+
+    def request_stream(
+        self,
+        messages: list[dict],
+        *,
+        tools: list[dict] | None = None,
+        extra_body: dict | None = None,
+        sink: Callable[[ChatStreamDelta], None] | None = None,
+        timeout: float | None = None,
+    ) -> tuple[ChatCompletionMessage, dict | None]:
+        """One streaming request with this conversation's client and model.
+
+        This is the low-level public entry point: it does not read or write ``response_list`` and
+        does not run tools. :meth:`stream_response_ai` is the full-round counterpart.
+        """
+        if self.openai_client is None:
+            raise RuntimeError("this conversation has no OpenAI client")
+        model = str(self.ai_info.get("ai_model", ""))
+        if extra_body is None:
+            extra_body = self.ai_info.get("extra_body", {})
+        return response_chat_stream(
+            self.openai_client,
+            model=model,
+            response_list=messages,
+            tools=tools,
+            extra_body=extra_body,
+            timeout=timeout,
+            include_usage=self._stream_include_usage(),
+            on_delta=sink,
+        )
+
+    def _stream_include_usage(self):
+        """The configured usage probe for this AI entry (``auto`` when unset)."""
+        stream_cfg = self.ai_info.get("stream")
+        value = stream_cfg.get("include_usage", "auto") if isinstance(stream_cfg, dict) else "auto"
+        return value if value in (True, False, "auto") else "auto"
+
+    def _stream_timeout(self) -> float:
+        """The configured provider read/request timeout for a streaming call."""
+        stream_cfg = self.ai_info.get("stream")
+        value = stream_cfg.get("chunk_timeout", 120.0) if isinstance(stream_cfg, dict) else 120.0
+        try:
+            return max(1.0, float(value))
+        except (TypeError, ValueError):
+            return 120.0
+
+    def _stream_fallback(self) -> bool:
+        """Whether a streaming call that fails before its first chunk may retry non-streaming."""
+        stream_cfg = self.ai_info.get("stream")
+        return bool(stream_cfg.get("fallback_nonstream", True)) if isinstance(stream_cfg, dict) else True
+
+    def _emit_stream(self, sink: StreamSink | None, kind: str, **fields) -> None:
+        """Deliver one event, never letting a broken consumer abort the AI round."""
+        if sink is None:
+            return
+        try:
+            sink(StreamEvent(kind=kind, **fields))
+        except Exception as exc:
+            self._log(f"stream sink failed on {kind}: {exc}")
+
+    def _emit_chat_delta(self, sink: StreamSink | None, delta: ChatStreamDelta, round_no: int,
+                         ai_model: str, ai_prefix: str) -> None:
+        """Translate one provider fragment into a public StreamEvent."""
+        if delta.kind == "content":
+            self._emit_stream(sink, "content_delta", round=round_no, model=ai_model,
+                              ai_name=ai_prefix, text=delta.text)
+        elif delta.kind == "reasoning":
+            self._emit_stream(sink, "reasoning_delta", round=round_no, model=ai_model,
+                              ai_name=ai_prefix, text=delta.text)
+        elif delta.kind == "tool_call":
+            self._emit_stream(sink, "tool_call_delta", round=round_no, model=ai_model,
+                              ai_name=ai_prefix, index=delta.index,
+                              tool_call_id=delta.tool_call_id or "",
+                              tool_name=delta.tool_name or "",
+                              arguments=delta.arguments_delta)
+
+    def _finish_stream(self, sink: StreamSink | None, *, round_no: int, ai_model: str,
+                       ai_prefix: str, stopped: bool) -> None:
+        """Emit the two closing events of a round (nothing for the non-streaming path)."""
+        if sink is None:
+            return
+        self._emit_stream(sink, "round_end", round=round_no, rounds=round_no, model=ai_model,
+                          ai_name=ai_prefix, stopped=stopped, ok=True)
+        self._emit_stream(sink, "done", round=round_no, rounds=round_no, model=ai_model,
+                          ai_name=ai_prefix, stopped=stopped, ok=True)
+
+    def _response_loop(self, source: CommandSource, data: list[tuple[str, str]] | None,
+                       sink: StreamSink | None) -> None:
+        """The shared response loop; ``sink`` None means the original non-streaming path."""
         claimed_here = False
         self._ensure_round_state()
         with self._round_lock:
@@ -2060,6 +2284,9 @@ class ChatParam(BasicChatParam):
                 self._round_active = True
                 claimed_here = True
                 self.is_stopped.clear()
+        round_no = 0
+        ai_model = ""
+        ai_prefix = ""
         try:
             self.begin_round()
             self._round_max_total_tokens = 0
@@ -2074,8 +2301,6 @@ class ChatParam(BasicChatParam):
 
             ai_model = self.ai_info.get("ai_model", "")
             ai_prefix = self.ai_info.get("ai_name", "")
-            # the hub owns its hub-bound tools, the asking instance owns the rest (see games_ai_tool)
-            ai_tools = get_request_tool_schemas(source.get_permission_level(), _uploaded_tools(source))
             extra_body = self.ai_info.get("extra_body", {})
             self._log(
                 f"response_ai start: model={ai_model}, history={len(self.response_list)}, "
@@ -2085,33 +2310,101 @@ class ChatParam(BasicChatParam):
                 # `!!ask stop` aborts here when it arrived while nothing was in flight
                 if self.stop_requested():
                     self._abort_interrupted_round()
+                    self._finish_stream(sink, round_no=round_no, ai_model=ai_model,
+                                        ai_prefix=ai_prefix, stopped=True)
                     return
+                # Rebuilt per request: the hub owns its hub-bound tools, the asking instance
+                # owns the rest (see games_ai_tool), and the snapshot must see changes.
+                ai_tools = get_request_tool_schemas(source.get_permission_level(),
+                                                    _uploaded_tools(source))
+                self._sync_tool_inventory(ai_tools, source)
                 # keep the request that is about to be sent inside the window
                 self.manage_context(system, ai_tools, preflight=True, source=source)
                 self._log(f"request -> model={ai_model}, {self._describe_history(len(system))}")
-                ai_reply, usage = response_chat(
-                    self.openai_client,
-                    model=ai_model,
-                    # adjacent user messages (time + question, skill note + question, a retried
-                    # question, `!!ask -f` batches) leave as one message
-                    response_list=system + _merge_adjacent_user_messages(self.response_list),
-                    tools=ai_tools,
-                    extra_body=extra_body
-                )
+
+                round_no += 1
+                request_messages = system + _merge_adjacent_user_messages(self.response_list)
+                finish_reason: str | None = None
+                stream_started = False
+                if sink is None:
+                    ai_reply, usage = response_chat(
+                        self.openai_client,
+                        model=ai_model,
+                        response_list=request_messages,
+                        tools=ai_tools,
+                        extra_body=extra_body,
+                    )
+                else:
+                    def on_delta(delta: ChatStreamDelta, _round: int = round_no) -> None:
+                        nonlocal finish_reason, stream_started
+                        stream_started = True
+                        if delta.kind == "finish":
+                            finish_reason = delta.finish_reason
+                            return
+                        self._emit_chat_delta(sink, delta, _round, ai_model, ai_prefix)
+
+                    self._emit_stream(sink, "round_start", round=round_no,
+                                      message_count=len(request_messages), model=ai_model,
+                                      ai_name=ai_prefix)
+                    try:
+                        ai_reply, usage = self.request_stream(
+                            request_messages, tools=ai_tools, extra_body=extra_body,
+                            sink=on_delta, timeout=self._stream_timeout(),
+                        )
+                    except Exception:
+                        # A provider that rejects stream=True before sending anything is safe
+                        # to retry once as a normal completion; after the first chunk a retry
+                        # could duplicate the answer and is never attempted.
+                        if stream_started or not self._stream_fallback():
+                            raise
+                        self._log("streaming failed before the first chunk; retrying non-streaming")
+                        ai_reply, usage = response_chat(
+                            self.openai_client,
+                            model=ai_model,
+                            response_list=request_messages,
+                            tools=ai_tools,
+                            extra_body=extra_body,
+                        )
+                        if ai_reply.content:
+                            self._emit_stream(sink, "content_delta", round=round_no,
+                                              model=ai_model, ai_name=ai_prefix,
+                                              text=ai_reply.content)
+
                 # the round may have been stopped while this request was in flight:
                 # drop the step instead of using the answer
                 if self.stop_requested():
                     self._abort_interrupted_round()
+                    self._finish_stream(sink, round_no=round_no, ai_model=ai_model,
+                                        ai_prefix=ai_prefix, stopped=True)
                     return
                 self._record_usage(usage)
                 with self._ctx_lock:
                     self.response_list.append(ai_reply)
                     self._ctx_version += 1
-                if ai_reply.content:
+                if sink is None and ai_reply.content:
                     source.reply(f"{ai_prefix}{ai_reply.content}")
+                self._emit_stream(sink, "request_end", round=round_no, model=ai_model,
+                                  ai_name=ai_prefix, finish_reason=finish_reason,
+                                  usage=_json_safe(usage))
 
                 if ai_reply.tool_calls:
-                    self.tool_call(source, ai_reply.tool_calls)
+                    if sink is not None:
+                        for index, call in enumerate(ai_reply.tool_calls):
+                            function = getattr(call, "function", None)
+                            self._emit_stream(
+                                sink, "tool_call", round=round_no, index=index,
+                                tool_call_id=str(getattr(call, "id", "") or ""),
+                                tool_name=str(getattr(function, "name", "") or ""),
+                                arguments=str(getattr(function, "arguments", "") or ""),
+                            )
+                    on_result = None
+                    if sink is not None:
+                        def on_result(call_id: str, tool_name: str, ok: bool, result: str,
+                                      _round: int = round_no) -> None:
+                            self._emit_stream(sink, "tool_result", round=_round,
+                                              tool_call_id=call_id, tool_name=tool_name,
+                                              ok=ok, result_chars=len(result))
+                    self.tool_call(source, ai_reply.tool_calls, on_result=on_result)
 
                 merged_now = self._merge_response_queue_locked()
                 has_queue = bool(merged_now)
@@ -2126,14 +2419,10 @@ class ChatParam(BasicChatParam):
                     continue
                 self._validate_sequence()
                 self._log(f"response_ai finished: history={len(self.response_list)}, stats={self.context_stats()}")
+                self._finish_stream(sink, round_no=round_no, ai_model=ai_model,
+                                    ai_prefix=ai_prefix, stopped=False)
                 break
         except Exception as e:
-            # The player-facing sentence is not written here any more: `ask_ai` owns it
-            # (see _ask_error_reply in __init__.py), because only the caller can tell a bad
-            # key from a rate limit, and an exception raised here used to escape all the way
-            # into MCDR. What stays here is the detail an operator needs: the provider's
-            # status code, its localized description and its request id -- at WARNING, so it
-            # is readable without turning !!gamesai debug on first.
             _log_failure(self.server, "ChatParam", "response_ai error", e)
             raise
         finally:
@@ -2141,6 +2430,19 @@ class ChatParam(BasicChatParam):
                 with self._round_lock:
                     self._round_active = False
                     self.is_stopped.set()
+
+    def response_ai(self, source: CommandSource, data: list[tuple[str, str]] | None = None) -> None:
+        """Run one non-streaming round (the original behavior, unchanged)."""
+        self._response_loop(source, data, None)
+
+    def stream_response_ai(self, source: CommandSource, data: list[tuple[str, str]] | None = None,
+                           *, sink: StreamSink) -> None:
+        """Run one full streaming round; every delta is delivered to ``sink``."""
+        try:
+            self._response_loop(source, data, sink)
+        except Exception as exc:
+            self._emit_stream(sink, "error", error=f"{type(exc).__name__}: {exc}")
+            raise
 
     def change_model(self, source: CommandSource, model_id: str) -> str:
         """
@@ -2190,6 +2492,7 @@ class ChatParam(BasicChatParam):
                 self.response_queue.clear()
                 self._ctx_version += 1
             self._rounds_since_time = 0     # new conversation: the next round injects the time again
+            self._tools_snapshot = None     # new conversation: establish the tool baseline silently
             # ...and with no baselines to measure from, that reading says "unavailable" for both
             # elapsed lines instead of measuring against a conversation that is gone.
             self._last_time_read = None

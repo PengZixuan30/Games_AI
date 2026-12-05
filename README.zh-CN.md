@@ -14,7 +14,7 @@
 > **GamesAI 插件/模组 QQ 交流群：849544707** — 欢迎加入交流群讨论问题、反馈建议，以及分享 prompt、skills、tools 等配置！
 
 > [!NOTE]
-> 欢迎使用版本 0.8.1！本次加入**跨服连接**：多个 MCDR 实例通过 WebSocket 组成一个集群，其中一台成为 hub，承载 AI、对话历史与公共数据库，其余实例以客户端接入、转发玩家的命令（集群级命令由它们自己执行）；工具仍留在各实例本地 —— 每个请求都携带发起实例本地的工具 schema；假人（Mineflayer bot）也从「自己监听端口」改为接入集群的客户端。详见[跨服连接文档](docs/zh_cn/cross-server.md)。每条对话也会**落盘**(存在与 `!!data` 同一个数据库文件的 `chat_history` 表里),重载、更新、重启乃至卸载插件都不会再丢失;新增的 `send_message_to_player_ai` 工具还能让当前用户的助手把一条消息转交给另一个用户的对话。最新的改动让 `!!ask stop` 保留本轮已写入的历史，并新增按名字清理历史的 `!!gamesai clear <name>`。**0.8.1 修复了 0.8.0 的自更新**：运行 0.8.0 / 0.8.0-SNAPSHOT 的实例需要先手动安装一次本版本（`!!MCDR plugin install -U -y games_ai`），之后自更新恢复正常。
+> 欢迎使用版本 0.8.2！本次加入**流式 AI 传输与会话读取**：`ChatParam` 提供 `request_stream()` / `stream_response_ai()`，底层由 `response_chat_stream()` 适配；CrossServer peer 可使用新的 `ai_request` / `ai_stream` / `ai_cancel` 动作，而游戏内 `!!ask` 仍保持非流式。只读的 `games_ai.session_service()`（跨服时通过 `session_list` / `session_get`）可读取已存对话；通过 `allow_app_id` 接入的外部服务默认能读会话，`raw` 需显式开启。工具暴露改为三层优先（hub 标记、peer 上传、hub 兜底），每条对话保存工具清单快照并在请求前注入一条简短的变更说明。`chat_history` 改为单条长连接 SQLite。详见[跨服连接文档](docs/zh_cn/cross-server.md)与[工具文档](docs/zh_cn/tools.md)。
 
 <details>
 <summary>目录(点击展示)</summary>

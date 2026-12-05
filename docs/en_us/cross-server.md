@@ -136,6 +136,8 @@ The important rules:
 - **When a peer drops, the calls waiting for it are woken immediately** and told the outcome is
   unknown ("do not retry") instead of sitting on their timeout.
 
+Optional actions, negotiated through `features` in `hello`/`hello_ack` (the wire version stays 1): `ai_request` / `ai_stream` / `ai_cancel` let a peer ask for a streamed answer, while `session_list` / `session_get` / `session_cancel` expose stored conversations (large records arrive as `session_chunk` events followed by `session_end`). A peer that wants to upload tools must announce `tool_call`; a hub that does not support an optional action answers `{ok:false,error:"unsupported action"}` instead of pretending success.
+
 ## Handshake ids
 
 The `app` field of a `hello` frame is the handshake id: it says **what is connecting**, and
@@ -145,6 +147,8 @@ the hub adapts to it.
 |---|---|---|
 |`games_ai_mcdr`|another GamesAI instance|takes part in command routing, cluster-wide commands and the online list|
 |`mineflayer_bot`|a Mineflayer bot|only answers `bot_action` and **never** receives a cluster command; every `command` / `command_cluster` / `exec_cluster` / `tool_call` / `event` frame it sends is refused and logged|
+For AI, a missing `peer_access` entry does not disable the app: the hub resolves the requested player's permission from its own `permission.yml` and takes the smaller of it and the level the app declared. An explicit entry can set `ai:false` or lower the level; sessions remain readable by default (transcript only, raw off).
+
 |anything in `allow_app_id`|your own service|handled as an ordinary peer: addressed `message`/`reply` work, and it counts as a trusted member for cluster-wide commands|
 
 The `app` of a `hello_ack` is **always the hub's own identity, `games_ai_mcdr`**, and it carries a
@@ -327,21 +331,24 @@ exactly as they do locally.
 
 The AI and its tools run on the **hub**, but some tools can only do their job on the server the **player** is on: a player's position, the online list, that server's entities and fake players all answer "here", and the hub is not "here".
 
-It works in two steps:
+The request's tool list has a three-step precedence:
 
-1. **Uploaded with every request**: the asking instance sends the schemas of the tools it can run **locally** along with the command;
-2. **Dispatched by a flag**: each tool is registered with an `execute_in_hub` flag (default `false`). Tools marked `true` run on the hub; a tool marked `false` whose request came from another instance is **routed back** to the asking instance, which runs it locally and sends the result home.
+1. the hub's `execute_in_hub=True` tools are always offered and always run on the hub;
+2. the asking instance uploads its **unmarked** (`false`) tools with the request; a same-named upload wins over a hub unmarked tool, so the built-in player-side tools still read the player's own server;
+3. the hub's unmarked tools are a **fallback** for names the origin did not upload, and those run on the hub.
 
-The tools the model sees are therefore "the hub's hub tools plus whatever the origin uploaded", and a tool **neither side has is never offered to the model** -- it cannot call something that does not exist.
+A hub-marked tool wins over any uploaded name. A **node's** `execute_in_hub=True` tools are never uploaded and are treated as nonexistent; the node also refuses a routed call for one. A name nothing can run is never offered to the model.
 
 Writing your own tool: the flag, and what it means for a tool you register yourself, are documented in [tools.md](tools.md).
 
 |Runs on|Tools|
 |---|---|
-|the hub|data read/write/add/delete, skills, the custom tools file, plugin reload, the timer, starting/stopping the bot, bot actions, the autonomous delegation|
-|the origin|player position, the online player list, the calculator, the item calculator|
+|the hub (always)|data read/write/add/delete, skills, the custom tools file, plugin reload, the timer, starting/stopping the bot, bot actions, the autonomous delegation|
+|the origin (preferred)|player position, the online player list, the calculator, the item calculator -- uploaded by the asking instance and preferred over a same-named hub unmarked tool|
+|the hub (fallback)|any unmarked hub tool whose name the origin did not upload|
 
-Two boundaries: permission is **re-decided by the origin using its own `permission.yml`** (the level the hub reports is only an input), and a routed call is **never retried** -- a timeout tells the model the outcome is unknown, because the other side may well have succeeded.
+Two boundaries: permission is **re-decided by the origin using its own `permission.yml`** (the level the hub reports is only an input), and a routed call is **never retried** -- a timeout tells the model the outcome is unknown, because the other side may well have succeeded. The conversation also keeps a tool inventory **snapshot**: before every request the offered tools are compared by name and schema hash, and a change injects one short English `user` note naming what was added, removed or changed.
+
 
 ### Tool definitions do not sync between instances
 
@@ -350,7 +357,8 @@ Two boundaries: permission is **re-decided by the origin using its own `permissi
 - the tools that write tools (`read_custom_tools`, `modify_custom_tools`, `append_custom_tools`, `reload_plugin`) live on the hub side, so **the AI only ever writes the hub's copy** -- asking from a node changes nothing about where the file lands;
 - to have the same tool on several instances, **copy the hub's `tools/tools.py` to `config/games_ai/tools/tools.py` on each node by hand** and run `!!gamesai reload` there;
 - **a node's `tools.py` can only be edited by hand**: GamesAI has no channel that writes files on another instance, and the model should not be able to push code onto other machines over the link;
-- so a tool written on the hub is visible only to **players asking on the hub**, unless it is tagged `execute_in_hub=True` (then it runs on the hub, where it cannot touch the player's world) or its code is copied to the nodes (then it runs on the instance the player is on).
+- a tool written on the hub is available to remote players too: its marked version always runs on the hub, and its unmarked version is the fallback for a name the node did not upload; it never replaces the node's same-named uploaded tool.
+
 
 ## Role memory and the grace period
 

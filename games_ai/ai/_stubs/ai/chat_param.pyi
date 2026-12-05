@@ -6,14 +6,16 @@ from ..core import clock as clock, logger as logger
 from ..core.config import plugin_config as plugin_config
 from .context_table import resolve_context_window as resolve_context_window, resolve_max_output as resolve_max_output
 from .external_skills_loader import EXTERNAL_SKILLS_LIST as EXTERNAL_SKILLS_LIST
-from .games_ai_tool import get_request_tool_schemas as get_request_tool_schemas, get_tool_handler as get_tool_handler
-from .openai_api import response_chat as response_chat
+from .games_ai_tool import get_request_tool_schemas as get_request_tool_schemas, get_tool_handler as get_tool_handler, tool_inventory as tool_inventory
+from .openai_api import ChatStreamDelta as ChatStreamDelta, response_chat as response_chat, response_chat_stream as response_chat_stream
+from .streaming import StreamEvent as StreamEvent, StreamSink as StreamSink
 from _typeshed import Incomplete
 from abc import ABC, abstractmethod
 from collections.abc import Callable as Callable
 from mcdreforged.command.command_source import CommandSource as CommandSource
 from mcdreforged.plugin.si.server_interface import ServerInterface as ServerInterface
 from openai import OpenAI
+from openai.types.chat.chat_completion_message import ChatCompletionMessage as ChatCompletionMessage
 from openai.types.chat.chat_completion_message_function_tool_call import ChatCompletionMessageFunctionToolCall as ChatCompletionMessageFunctionToolCall
 
 KEEP_ROUNDS: int
@@ -29,6 +31,8 @@ TOOLS_FIXED_OVERHEAD: int
 NON_HISTORY_WINDOW_RATIO: float
 TIME_INJECT_INTERVAL: int
 TIME_REFRESH_SECONDS: int
+TOOL_NOTE_MAX_ITEMS: int
+TOOL_NOTE_DESCRIPTION_CHARS: int
 CALIBRATION_ALPHA: float
 CALIBRATION_MIN: float
 CALIBRATION_MAX: float
@@ -559,6 +563,7 @@ class ChatParam(BasicChatParam):
     building an OpenAI client, adding messages to the response list, and handling forced
     additions to the response queue.
     """
+    _tools_snapshot: dict | None
     _round_lock: Incomplete
     _round_active: bool
     _pending_asks: list[tuple[CommandSource, str]]
@@ -615,6 +620,12 @@ class ChatParam(BasicChatParam):
         ``last_compress`` keys are optional, so a record written before they existed restores the
         same way -- with zeroed counters instead of a skipped row.
         """
+    def session_snapshot(self) -> dict:
+        """A live snapshot for the session API (``to_record`` plus liveness metadata)."""
+    def session_messages(self, view: str = 'transcript') -> list[dict]:
+        """The normalized message list for one session view, taken under the history lock."""
+    def restore_session(self, record: dict) -> int:
+        """Explicit alias used by the session service; see :meth:`restore`."""
     def add_external_message(self, sender: str, text: str, origin: str = '') -> str:
         '''Put one message from another user into this conversation.
 
@@ -634,7 +645,7 @@ class ChatParam(BasicChatParam):
 
         :return: ``"history"`` or ``"queued"`` -- where the message landed.
         '''
-    def tool_call(self, source: CommandSource, tool_calls: list[ChatCompletionMessageFunctionToolCall]) -> None: ...
+    def tool_call(self, source: CommandSource, tool_calls: list[ChatCompletionMessageFunctionToolCall], *, on_result: Callable[[str, str, bool, str], None] | None = None) -> None: ...
     def _time_is_due(self, moment: float) -> bool:
         """Whether this round gets a reading: the first one, every N rounds, or a stale one.
 
@@ -674,7 +685,38 @@ class ChatParam(BasicChatParam):
         empty "public data" message would only spend tokens and confuse the model. ``data``
         may therefore be ``None``.
         '''
-    def response_ai(self, source: CommandSource, data: list[tuple[str, str]] | None = None) -> None: ...
+    def _tool_group_unfinished(self) -> bool:
+        """True when the history ends inside an assistant tool-call group."""
+    def _tool_change_message(self, current: dict, added: list[str], removed: list[str], changed: list[str]) -> str:
+        """One compact, model-facing English note about the tools that changed."""
+    def _inject_tool_change_message(self, message: str) -> None:
+        """Put the tool note before the pending question, or at the end after a tool group."""
+    def _sync_tool_inventory(self, ai_tools: list[dict], source: CommandSource) -> None:
+        """Compare the tools offered by this request with the conversation's last snapshot."""
+    def request_stream(self, messages: list[dict], *, tools: list[dict] | None = None, extra_body: dict | None = None, sink: Callable[[ChatStreamDelta], None] | None = None, timeout: float | None = None) -> tuple[ChatCompletionMessage, dict | None]:
+        """One streaming request with this conversation's client and model.
+
+        This is the low-level public entry point: it does not read or write ``response_list`` and
+        does not run tools. :meth:`stream_response_ai` is the full-round counterpart.
+        """
+    def _stream_include_usage(self):
+        """The configured usage probe for this AI entry (``auto`` when unset)."""
+    def _stream_timeout(self) -> float:
+        """The configured provider read/request timeout for a streaming call."""
+    def _stream_fallback(self) -> bool:
+        """Whether a streaming call that fails before its first chunk may retry non-streaming."""
+    def _emit_stream(self, sink: StreamSink | None, kind: str, **fields) -> None:
+        """Deliver one event, never letting a broken consumer abort the AI round."""
+    def _emit_chat_delta(self, sink: StreamSink | None, delta: ChatStreamDelta, round_no: int, ai_model: str, ai_prefix: str) -> None:
+        """Translate one provider fragment into a public StreamEvent."""
+    def _finish_stream(self, sink: StreamSink | None, *, round_no: int, ai_model: str, ai_prefix: str, stopped: bool) -> None:
+        """Emit the two closing events of a round (nothing for the non-streaming path)."""
+    def _response_loop(self, source: CommandSource, data: list[tuple[str, str]] | None, sink: StreamSink | None) -> None:
+        """The shared response loop; ``sink`` None means the original non-streaming path."""
+    def response_ai(self, source: CommandSource, data: list[tuple[str, str]] | None = None) -> None:
+        """Run one non-streaming round (the original behavior, unchanged)."""
+    def stream_response_ai(self, source: CommandSource, data: list[tuple[str, str]] | None = None, *, sink: StreamSink) -> None:
+        """Run one full streaming round; every delta is delivered to ``sink``."""
     _pending_hand_off: Incomplete
     model_id: Incomplete
     ai_info: dict

@@ -155,9 +155,11 @@ When several MCDR instances share one AI (see [the cross-server cluster](cross-s
 
 Three consequences in a cluster:
 
-- the hub offers only its `true` tools to a request that came from another instance, so a `false` tool that exists **only on the hub** is never offered to a player on a node — install the same code on that node, or mark the tool `true`;
-- when both sides have a tool with the same name, it is offered once and the hub's version wins;
+- the hub offers its `true` tools to every request, and its `false` tools only as a fallback for names the asking node did not upload; a `false` tool that exists **only on the hub** is therefore still offered to a player on a node;
+- when both sides have a tool with the same name, a hub `true` tool wins; otherwise the asking node's uploaded `false` version wins, and the hub's `false` version fills only names the node did not upload;
 - **the files do not sync**: every instance has its own `config/games_ai/tools/tools.py`, and a tool written through the AI lands in the hub's copy only. To have it on a node, copy that file to the node by hand and run `!!gamesai reload` there — nothing writes another instance's file for you.
+
+The conversation also keeps a **tool inventory snapshot**: before every request the actual tools offered to the model are compared with the last snapshot (name and schema hash), and a change injects one short English `user` note that names what was added, removed or changed. A record written before this feature establishes its baseline silently on the first request.
 
 ### Making a tool available to the bot
 

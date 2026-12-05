@@ -15,6 +15,7 @@ from openai.types.chat.chat_completion_message import ChatCompletionMessage
 
 import games_ai
 from games_ai.ai.chat_param import ChatParam, json_to_message, message_to_json
+from games_ai.core import database
 from games_ai.core.config import plugin_config
 from games_ai.core.database import ChatHistoryStore, PublicDatabase
 
@@ -75,9 +76,15 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(plugin_config, "default_ai", "main")
     monkeypatch.setattr(plugin_config, "allow_permission", 3)
     monkeypatch.setattr(plugin_config, "prefix", "[GamesAI]")
+    stores = []
     try:
-        yield SimpleNamespace(db=db, server=server)
+        yield SimpleNamespace(db=db, server=server, stores=stores)
     finally:
+        # A ChatHistoryStore now keeps its one connection alive: on Windows an open handle
+        # keeps the temp folder from being removed, so every store this test made is closed.
+        for history_store in stores:
+            history_store.close()
+        database.close_chat_history()
         server.logger.removeHandler(null_handler)
 
 
@@ -86,7 +93,9 @@ def new_param(env, model_id="main"):
 
 
 def store(env):
-    return ChatHistoryStore(env.db)
+    history_store = ChatHistoryStore(env.db)
+    env.stores.append(history_store)
+    return history_store
 
 
 def sdk_message():

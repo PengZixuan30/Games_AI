@@ -5,11 +5,13 @@ from mcdreforged.api.all import *
 # imports keep the promise below intact. The module objects (``deps``, ``logger``, the command
 # modules) come from the same doors.
 from .core import (ChatHistoryStore, PublicDatabase, TOOL_DENIED_LEVEL, TOOL_DENIED_NOT_ALLOWED,
-                   clock, database, deps, has_permission, logger, plugin_config, require_permission)
-from .ai import (EXTERNAL_SKILLS_LIST, REGISTER_PLUGIN_LIST, TOOL_PLUGIN_IDS,
-                 get_local_tool_schemas_for_perm, get_plugin_config_perm, get_tool_handler,
-                 load_external_tools, register_bot_tool, register_tool, reset_all_tools,
-                 seed_tools_folder)
+                   clock, config as config_module, database, deps, has_permission, logger,
+                   plugin_config, require_permission)
+from .ai import (EXTERNAL_SKILLS_LIST, REGISTER_PLUGIN_LIST, TOOL_PLUGIN_IDS, SessionService,
+                 attach_session_service, get_local_tool_schemas_for_perm,
+                 get_plugin_config_perm, get_tool_handler, load_external_tools,
+                 register_bot_tool, register_tool, reset_all_tools, seed_tools_folder,
+                 session_service)
 from .bot import (clear_bot_peer, detach_mineflayer_process, get_default_init_hash,
                   get_mineflayer_client, is_node_running, run_node, set_bot_peer,
                   stop_mineflayer_process, write_default_init, write_package_json)
@@ -38,7 +40,7 @@ if not _deps_pending:
     from .bot import (AutonomousBotController, CONTROLLER_THREAD_NAMES, force_abort_thread,
                       get_bot_controller, set_bot_controller)
     from .cluster import (MODE_CLIENT, MODE_LOCAL, MODE_SERVER, CrossServerManager,
-                          token_fingerprint)
+                          ai_stream, session_rpc, token_fingerprint)
     from .update import update_round
     from .commands import node as node_commands
 else:
@@ -68,7 +70,7 @@ _DEP_INSTALL_STARTED = False
 
 PLUGIN_METADATA = {
     "id": "games_ai",
-    "version": "0.8.1",
+    "version": "0.8.2",
     "name": "GamesAI",
     "description": {
         "zh_cn": "此插件可以让你在游戏中使用AI",
@@ -93,6 +95,8 @@ all_chat_param: dict[str, "ChatParam"] = {}
 # One conversation per user key: atomic get-or-create, so two asks for the same player can
 # never build two ChatParam objects (one of them would silently lose the history).
 _conversations_lock = threading.Lock()
+# The session read model; created after the stored conversations are restored.
+_session_service: "SessionService | None" = None
 # Which server each player last spoke from; used to tell the model when that changes.
 # The lock makes the "check what changed, remember it" step atomic: two asks that arrive at
 # the same moment for one player must not both announce the same move.
@@ -149,7 +153,8 @@ _PLUGIN_THREAD_NAMES = frozenset({
     "games_ai@mineflayer_log", "MineflayerBotLog",
     "games_ai@ws_client",
     "games_ai@update_loop", "games_ai@update_timer", "games_ai@mineflayer_wait_server",
-    "games_ai@ask_ai", "games_ai@switch_model", "games_ai@update", "games_ai@reloader",
+    "games_ai@ask_ai", "games_ai@ai_stream", "games_ai@ai_stream_send",
+    "games_ai@session_stream", "games_ai@switch_model", "games_ai@update", "games_ai@reloader",
     "games_ai@speed_test", "games_ai@leftover_watch", "games_ai@debug_threads",
     "games_ai@bot_teardown", "games_ai@cross_server", "games_ai@ws_hub", "games_ai@ws_node",
     "games_ai@remote_command", "games_ai@update_order",
@@ -512,11 +517,11 @@ def on_load(server: PluginServerInterface, _):
     plugin_config.mineflayer_init_js_path = mineflayer_path
     plugin_config.skills_description = skills_index
 
-    # One SQLite connection for the whole plugin lifetime: `!!data` and the AI tool calls run on
-    # separate threads, and a shared, locked connection is what makes `append` atomic (the
-    # read-modify-write used to lose one of two concurrent appends). `_restore_all_histories`
-    # below uses its own ChatHistoryStore, which is not part of this connection.
+    # One SQLite connection per table for the whole plugin lifetime: `!!data` and the AI tool
+    # calls run on separate threads, and shared, locked connections are what make `append`
+    # atomic and history reads consistent. Both stores are opened here and closed on unload.
     database.open_public_database(plugin_config.data_path)
+    database.open_chat_history(plugin_config.data_path)
 
     # Every stored conversation comes back before any command can be typed: the config and the
     # data folder are applied above, and the AI entries decide whether a stored conversation can
@@ -524,6 +529,14 @@ def on_load(server: PluginServerInterface, _):
     # _restore_all_histories) -- a stored conversation must never keep the plugin from loading.
     _history_frozen = False
     _restore_all_histories(server)
+    global _session_service
+    _session_service = SessionService(
+        store_of=_history_store,
+        conversations=lambda: all_chat_param,
+        frozen=lambda: _history_frozen,
+        config=plugin_config,
+    )
+    attach_session_service(_session_api)
 
     # Load external tools and register commands
     load_external_tools(log=server.logger.info)
@@ -939,6 +952,11 @@ def _execute_remote_tool(origin: str, data: dict) -> dict:
     handler = get_tool_handler(tool_name)
     if handler is None:
         return {"ok": False, "error": f"this server does not provide tool {tool_name}"}
+    if handler.execute_in_hub:
+        # The origin's hub-bound copy is deliberately not part of its upload; running it here
+        # would answer with the wrong instance's data. Refuse instead of silently executing.
+        return {"ok": False, "error": (f"{tool_name} is hub-bound and must run on the hub, "
+                                       f"not on {origin or 'the origin'}")}
     if server is None:
         return {"ok": False, "error": f"this instance cannot run tool {tool_name}: no server interface"}
     session = str(data.get("session") or "")
@@ -1121,6 +1139,15 @@ def _on_cross_message(msg: dict) -> dict | None:
         # AI loop thread may route one (see chat_param.dispatch_tool_call and
         # route_remote_tool_call).
         return _execute_remote_tool(sender, data)
+    if action == "ai_request":
+        return ai_stream.handle_request(sender, data, str(msg.get("request_id") or ""))
+    if action == "ai_cancel":
+        return ai_stream.handle_cancel(sender, data)
+    if action in ("session_list", "session_get", "session_cancel"):
+        return session_rpc.handle(action, sender, data)
+    if action in ("session_chunk", "session_end"):
+        session_rpc.handle_event(msg)
+        return None
     if action == "command_reply":
         _render_remote_reply(msg)
         return None
@@ -1128,7 +1155,7 @@ def _on_cross_message(msg: dict) -> dict | None:
         # The session is kept until it expires: an `!!ask` streams long after this arrives.
         logger.log("debug", f"{plugin_config.prefix}remote command finished ({data.get('session')})")
         return None
-    return None
+    return {"ok": False, "error": f"unsupported action: {action!r}"}
 
 
 def register_commands(server: PluginServerInterface, config: dict):
@@ -1583,6 +1610,10 @@ def _apply_config(server: PluginServerInterface, config: dict):
         server.logger.warning(f"{plugin_config.prefix} websocket.allow_app_id must be a list, ignoring {raw_apps!r}")
     plugin_config.websocket_allow_app_id = extra_apps
 
+    # Optional per-app capabilities; the normalizer lives next to the config class.
+    plugin_config.websocket_peer_access = config_module.parse_peer_access(
+        ws_cfg.get("peer_access", {}), logger=server.logger, prefix=plugin_config.prefix)
+
     prompt_dir = os.path.join(os.path.dirname(os.path.dirname(plugin_config.skills_path)), "prompt")
     if not os.path.exists(prompt_dir):
         os.makedirs(prompt_dir, exist_ok=True)
@@ -1609,6 +1640,15 @@ def _apply_config(server: PluginServerInterface, config: dict):
         except (TypeError, ValueError):
             server.logger.warning(f"{plugin_config.prefix} Invalid context_window for AI '{ai_id}', ignoring it")
             context_window = None
+        stream_cfg = ai_config.get("stream")
+        stream_cfg = stream_cfg if isinstance(stream_cfg, dict) else {}
+        include_usage = stream_cfg.get("include_usage", "auto")
+        if include_usage not in (True, False, "auto"):
+            include_usage = "auto"
+        try:
+            chunk_timeout = float(stream_cfg.get("chunk_timeout", 120.0))
+        except (TypeError, ValueError):
+            chunk_timeout = 120.0
         ai_models[ai_id] = {
             "prompt": raw_prompt,
             "ai_name": ai_config.get("ai_name", "[GamesAI]"),
@@ -1617,6 +1657,12 @@ def _apply_config(server: PluginServerInterface, config: dict):
             "api_key": ai_config.get("api_key", ""),
             "extra_body": ai_config.get("extra_body", {}),
             "context_window": context_window,
+            "stream": {
+                "enabled": bool(stream_cfg.get("enabled", False)),
+                "include_usage": include_usage,
+                "fallback_nonstream": bool(stream_cfg.get("fallback_nonstream", True)),
+                "chunk_timeout": max(1.0, chunk_timeout),
+            },
         }
 
     plugin_config.all_ai = ai_models
@@ -1634,6 +1680,7 @@ DEFAULT_WEBSOCKET_CONFIG: dict = {
     "uri": "ws://127.0.0.1:8080",
     "force_server": False,
     "allow_app_id": [],
+    "peer_access": {},
     "name": "",
     "token_ttl_hours": -1,
     "auto_enroll": True,
@@ -1642,9 +1689,10 @@ DEFAULT_WEBSOCKET_CONFIG: dict = {
 
 
 def _default_websocket_block() -> dict:
-    """A fresh copy of the default ``websocket`` block (the list must not be shared)."""
+    """A fresh copy of the default ``websocket`` block (the mutable values must not be shared)."""
     block = dict(DEFAULT_WEBSOCKET_CONFIG)
     block["allow_app_id"] = list(DEFAULT_WEBSOCKET_CONFIG["allow_app_id"])
+    block["peer_access"] = {}
     return block
 
 
@@ -2075,6 +2123,24 @@ def _start_cross_server(server: PluginServerInterface, config: dict, on_ready=No
     _config_ref = config
     _server_ref = server
     logger.attach(server)
+    ai_stream.attach(
+        server=server,
+        manager_of=lambda: _cross_server,
+        conversation_for=_conversation_for,
+        conversations_of=lambda: all_chat_param,
+        save_history=_save_history,
+        public_data=lambda: data_commands.DataManager(plugin_config.data_path).ask_ai_read_data() or None,
+        resolve_permission=_resolve_remote_permission,
+        peer_access=lambda app: getattr(plugin_config, "websocket_peer_access", {}).get(app, {}),
+        logger=server.logger,
+    )
+    session_rpc.attach(
+        service_of=lambda: _session_service,
+        manager_of=lambda: _cross_server,
+        server=server,
+        resolve_permission=_resolve_remote_permission,
+        logger=server.logger,
+    )
     # What the update path may read, and when: see games_ai/update/update_round.py.
     update_round.attach(
         server_of=_plugin_server,
@@ -2358,7 +2424,7 @@ def on_unload(server: PluginServerInterface):
     threads are reported honestly instead of claiming a clean shutdown.
     """
     global _mineflayer_wait_thread
-    global _history_frozen
+    global _history_frozen, _session_service
 
     # Nothing of this instance was started, so nothing has to be torn down -- but a pip child of
     # the dependency repair may still be running and must not outlive the plugin.
@@ -2376,6 +2442,15 @@ def on_unload(server: PluginServerInterface):
     _mineflayer_pending_abort.set()             # cancels the pending "wait for server" thread
     _mineflayer_wait_thread = None
     _restore_thread_excepthook()
+    try:
+        ai_stream.stop_all()
+    except Exception:
+        logger.log("exception", "failed to stop the AI stream workers")
+    _session_service = None
+    try:
+        session_rpc.stop_all()
+    except Exception:
+        logger.log("exception", "failed to stop the session stream workers")
     _stop_cross_server(server)                  # holds a port / socket: stop it before anything slow
     update_round.stop_timer()
 
@@ -2430,6 +2505,7 @@ def on_unload(server: PluginServerInterface):
     # still finishing calls public_database() and gets a clear "not open" error (tool errors
     # are reported as tool results), instead of touching a closed SQLite handle.
     database.close_public_database()
+    database.close_chat_history()
     unload_status = update_round.unload_status()
     if unload_status == 0:
         server.say(f'{plugin_config.prefix}Bye!')
@@ -2437,12 +2513,50 @@ def on_unload(server: PluginServerInterface):
         server.say(f'{plugin_config.prefix}{server.rtr("games_ai.unload_message.after_update_restart_msg")}')
 
 
+def _session_api():
+    """Local service on a hub/local instance; a CrossServer proxy on a connected client."""
+    if _session_service is None:
+        return None
+    manager = _cross_server
+    if manager is not None and manager.is_client and manager.connected:
+        try:
+            return session_rpc.proxy()
+        except Exception:
+            logger.log("exception", "failed to build the session proxy")
+    return _session_service
+
+
+def _conversation_for(username: str) -> "ChatParam | None":
+    """Get-or-create one conversation for a crossing AI request (atomic by player key)."""
+    if not username:
+        return None
+    server = _server_ref
+    if server is None:
+        return None
+    with _conversations_lock:
+        conversation = all_chat_param.get(username)
+        if conversation is None:
+            conversation = ChatParam(server, model_id=plugin_config.default_ai)
+            all_chat_param[username] = conversation
+        return conversation
+
+
 def _history_store() -> ChatHistoryStore | None:
-    """The conversation store, or None while this instance has no data folder yet."""
+    """The conversation store, or None while this instance has no data folder yet.
+
+    The singleton is opened in ``on_load``; the lazy open keeps direct test callers and a
+    re-load with a changed data path working without a second connection.
+    """
     path = str(plugin_config.data_path or "")
     if not path:
         return None
-    return ChatHistoryStore(path)
+    try:
+        store = database.chat_history()
+    except RuntimeError:
+        return database.open_chat_history(path)
+    if getattr(store, "db_path", None) != path:
+        return database.open_chat_history(path)
+    return store
 
 
 def _restore_all_histories(server: PluginServerInterface) -> None:

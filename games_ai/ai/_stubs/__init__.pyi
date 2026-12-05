@@ -1,7 +1,7 @@
 # Generated from games_ai/__init__.py by tools/build_tool_stubs.py -- do not edit.
 from mcdreforged.api.all import *
 import threading
-from .ai import ChatParam
+from .ai import ChatParam, SessionService, session_service as session_service
 from .bot import AutonomousBotController
 from .cluster import CrossServerManager, WebSocketCommandSource
 from .core import ChatHistoryStore, PublicDatabase as PublicDatabase, require_permission as require_permission
@@ -17,6 +17,7 @@ _BOT_WS_RECONNECT_INTERVAL: int
 _BOT_WS_TIMEOUT: int
 all_chat_param: dict[str, 'ChatParam']
 _conversations_lock: Incomplete
+_session_service: SessionService | None
 _player_servers: dict[str, str]
 _player_servers_lock: Incomplete
 CONSOLE_ACCESS_KEY: str
@@ -289,7 +290,7 @@ def _apply_config(server: PluginServerInterface, config: dict):
 DEFAULT_WEBSOCKET_CONFIG: dict
 
 def _default_websocket_block() -> dict:
-    """A fresh copy of the default ``websocket`` block (the list must not be shared)."""
+    """A fresh copy of the default ``websocket`` block (the mutable values must not be shared)."""
 def _migrate_config_data(raw) -> bool:
     '''Config migration hook (MCDR ``data_processor``) for the cross-server release.
 
@@ -522,8 +523,16 @@ def on_unload(server: PluginServerInterface):
     Every cleanup is its own guarded step (see :func:`_stop_bot_stack`), and the surviving
     threads are reported honestly instead of claiming a clean shutdown.
     """
+def _session_api():
+    """Local service on a hub/local instance; a CrossServer proxy on a connected client."""
+def _conversation_for(username: str) -> ChatParam | None:
+    """Get-or-create one conversation for a crossing AI request (atomic by player key)."""
 def _history_store() -> ChatHistoryStore | None:
-    """The conversation store, or None while this instance has no data folder yet."""
+    """The conversation store, or None while this instance has no data folder yet.
+
+    The singleton is opened in ``on_load``; the lazy open keeps direct test callers and a
+    re-load with a changed data path working without a second connection.
+    """
 def _restore_all_histories(server: PluginServerInterface) -> None:
     """Bring every stored conversation back into ``all_chat_param``.
 

@@ -99,6 +99,13 @@ PROTOCOL_VERSION = 1
 # it as "cannot be ordered around" rather than as a protocol error (the wire version stays 1,
 # so a half-updated cluster keeps talking -- see docs/<lang>/cross-server.md).
 FEATURE_UPDATE_ORDER = "update_order"
+FEATURE_AI_STREAM = "ai_stream"
+FEATURE_SESSION_API = "session_api"
+FEATURE_TOOL_CALL = "tool_call"
+# What this hub build understands; advertised in hello_ack so a new peer can decide which
+# optional actions are safe to send instead of relying on "unknown action = ok".
+HUB_FEATURES = (FEATURE_UPDATE_ORDER, FEATURE_AI_STREAM,
+                FEATURE_SESSION_API, FEATURE_TOOL_CALL)
 
 CLOSE_BAD_HANDSHAKE = 4000
 CLOSE_BAD_TOKEN = 4001
@@ -764,6 +771,33 @@ class CrossServerHub:
             connection = self._peers.get(target)
         return connection is not None and self._send(connection, msg)
 
+    def send_event(self, target: str, action: str, message: str = "",
+                   data: dict | None = None) -> bool:
+        """Send one targeted fire-and-forget ``event`` frame to a registered peer.
+
+        Unlike :meth:`deliver` (which builds a ``message`` and thereby asks the receiver for a
+        reply) this is for streams: the hub emits many chunks without an ack per chunk. Returns
+        False when the target is not online or the frame could not be sent.
+        """
+        if not target:
+            return False
+        msg = {
+            "type": "event",
+            "source": self.name,
+            "target": target,
+            "action": action,
+            "message": message,
+            "data": data or {},
+        }
+        with self._lock:
+            connection = self._peers.get(target)
+        return connection is not None and self._send(connection, msg)
+
+    @property
+    def hub_features(self) -> tuple:
+        """The optional capabilities this hub build supports (informational)."""
+        return HUB_FEATURES
+
     def broadcast(self, action: str, message: str = "", data: dict | None = None,
                   apps: str | Iterable[str] | None = None) -> int:
         """Fire and forget to every registered peer.  Returns how many got it.
@@ -1131,6 +1165,9 @@ class CrossServerHub:
             "hub": self.name,
             "request_id": f"{self.name}#hello",
             "peers": peers,
+            # Purely additive: an old peer ignores it and an old hub does not send it, which a
+            # new peer reads as "no optional actions I can rely on".
+            "features": list(HUB_FEATURES),
         }
         if expires_in is not None:
             # Omitted when the token never expires, so the node can tell "unlimited" from
@@ -1367,6 +1404,23 @@ class CrossServerHub:
                     "session": data.get("session"),
                     "text": (f"[GamesAI] this output was too large to stream "
                              f"({size} bytes); see the log on the instance that produced it"),
+                },
+            }
+        if action in ("ai_stream", "session_chunk"):
+            data = msg.get("data") if isinstance(msg.get("data"), dict) else {}
+            return {
+                "type": msg.get("type") or "event",
+                "source": msg.get("source"),
+                "target": msg.get("target"),
+                "action": action,
+                "message": "",
+                "data": {
+                    "stream_id": data.get("stream_id"),
+                    "client_request_id": data.get("client_request_id"),
+                    "seq": data.get("seq", 0),
+                    "kind": "error",
+                    "ok": False,
+                    "error": f"a streamed frame was too large to send ({size} bytes)",
                 },
             }
         return None

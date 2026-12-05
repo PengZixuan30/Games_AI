@@ -11,6 +11,10 @@ APP_ID_BOT: str
 ACCEPTED_PEER_APPS: Incomplete
 PROTOCOL_VERSION: int
 FEATURE_UPDATE_ORDER: str
+FEATURE_AI_STREAM: str
+FEATURE_SESSION_API: str
+FEATURE_TOOL_CALL: str
+HUB_FEATURES: Incomplete
 CLOSE_BAD_HANDSHAKE: int
 CLOSE_BAD_TOKEN: int
 CLOSE_NO_NAME: int
@@ -219,6 +223,16 @@ class CrossServerHub:
         commands a local player typed but wrong for a *peer* that happens to share the hub\'s
         name (possible whenever two instances are given the same ``websocket.name``).
         '''
+    def send_event(self, target: str, action: str, message: str = '', data: dict | None = None) -> bool:
+        """Send one targeted fire-and-forget ``event`` frame to a registered peer.
+
+        Unlike :meth:`deliver` (which builds a ``message`` and thereby asks the receiver for a
+        reply) this is for streams: the hub emits many chunks without an ack per chunk. Returns
+        False when the target is not online or the frame could not be sent.
+        """
+    @property
+    def hub_features(self) -> tuple:
+        """The optional capabilities this hub build supports (informational)."""
     def broadcast(self, action: str, message: str = '', data: dict | None = None, apps: str | Iterable[str] | None = None) -> int:
         """Fire and forget to every registered peer.  Returns how many got it.
 

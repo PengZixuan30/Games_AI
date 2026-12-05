@@ -85,6 +85,8 @@
 
 **context_window**（可选）：为该模型覆盖[上下文自动管理](ai-request-pipeline.md#上下文自动管理)所使用的上下文窗口（单位 token）。留空（`null`）时使用上下文窗口表中的数值。对于窗口极大的模型，可作为成本控制开关，例如 `"context_window": 65536`。
 
+**stream**（可选）：单个 AI 的流式设置。`{"enabled": true}` 让该 AI 走流式路径；`include_usage`（默认 `"auto"`）控制 usage 探测（`true` / `false` / `"auto"`），`fallback_nonstream`（默认 `true`）在 peer 无法流式时保留非流式请求，`chunk_timeout`（默认 120 秒）是流式请求的 provider 请求/读取超时。`enabled` 是为将来的游戏内流式预留的：本次发布中游戏内 `!!ask` 仍是非流式；外部 CrossServer peer 只要 hub 宣告 `ai_stream` 就可以请求流式回答。
+
 > [!TIP]
 > 用 `!!ask context --all` 可以看到每个配置的 AI 条目**实际**被用了多少上下文、以及自其对话建立以来累计消耗了多少 token(重启后仍然累计)（含缓存命中率）。若某个 100 万窗口的模型长期只用到几万 token，就说明上面这个覆盖值可以放心调小——窗口越小，压缩越早介入，长对话的每次请求就越便宜。详见[上下文查看](ai-request-pipeline.md#上下文查看)。
 
@@ -128,6 +130,8 @@ Mineflayer 自主 Bot 代理的配置项。
 - `websocket.auto_enroll` — 本机没有身份时是否自动向 hub 发出注册请求（默认 `true`）。
 - `websocket.identity_file` — 自定义本机身份文件路径（默认 `config/games_ai/cross_server/identity.json`）。运维写了哪个文件就用哪个：该值按原样使用（相对路径按工作目录解析），并且**不会**对旧默认位置做自动迁移。
 - `websocket.name` — 本实例在集群里的名字。默认 `""` = 按实例目录派生：`<实例目录名>-<路径哈希前 6 位>`（如 `survival-9f31ab`），所以同机两个实例不会撞名，改机器名也不会让注册失效。改名字需要重新入网（`!!gamesai node forget` 后再 `node claim`）。
+
+- `websocket.peer_access` — 通过 `allow_app_id` 接入的外部应用的可选能力：`{"ai": false, "permission": 0, "sessions": "all", "raw": false, "max_concurrent_streams": 1}`。如果写了该项，`ai` 默认 `false`、`permission` 默认 `0`；如果不写，AI 使用请求中玩家在 hub 上的权限（取 peer 声明等级与 hub 自身权限的较小值），会话仍默认全读、raw 关闭。`"sessions": "none"` 拒绝所有会话读取。
 
 ## 7. 插件更新
 

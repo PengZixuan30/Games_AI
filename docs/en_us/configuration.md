@@ -85,6 +85,8 @@ All AI configuration entries, consisting of multiple sub-dictionaries. Each sub-
 
 **context_window** (optional): Overrides the context window (in tokens) used by [automatic context management](ai-request-pipeline.md#automatic-context-management) for this model. Leave it as `null` to use the value from the context-window table. Useful as a cost-control knob for models with a very large window, e.g. `"context_window": 65536`.
 
+**stream** (optional): per-AI streaming settings. `{"enabled": true}` selects the streaming path for this AI; `include_usage` (default `"auto"`) controls the provider usage probe (`true`, `false` or `"auto"`), `fallback_nonstream` (default `true`) keeps the non-streaming request when the peer cannot stream, and `chunk_timeout` (default 120 seconds) is the provider request/read timeout for a streaming call. `enabled` is reserved for future in-game streaming: the in-game `!!ask` path stays non-streaming in this release; an external CrossServer peer can request streaming when the hub advertises `ai_stream`.
+
 > [!TIP]
 > `!!ask context --all` shows how much context each configured AI **actually** carries and how many tokens it has spent since its conversations were created (cache hit rate included; the totals survive a restart). If a 1M-window model never grows past a few tens of thousands of tokens, that is the signal that the override above can safely be lowered — a smaller window makes compression step in earlier, which makes every request of a long conversation cheaper. See [Context Inspection](ai-request-pipeline.md#context-inspection).
 
@@ -128,6 +130,8 @@ Cross-server settings; see [cross-server](cross-server.md) for the full picture.
 - `websocket.auto_enroll` -- whether an instance with no identity asks the hub to enrol it (default `true`).
 - `websocket.identity_file` -- override the identity file path (default `config/games_ai/cross_server/identity.json`). An operator who names a file means that file: the value is used verbatim (resolved against the working directory when it is relative), and the automatic migration of the old default location is skipped.
 - `websocket.name` -- this instance's name in the cluster. The default `""` derives it from the instance directory (`<instance directory>-<first 6 digits of a path hash>`, e.g. `survival-9f31ab`), so two instances on one machine cannot collide and a machine rename does not break the enrolment. Changing the name needs a new enrolment (`!!gamesai node forget`, then `node claim`).
+
+- `websocket.peer_access` — optional per-app capabilities for an app admitted through `allow_app_id`: `{"ai": false, "permission": 0, "sessions": "all", "raw": false, "max_concurrent_streams": 1}`. If the entry exists, `ai` defaults to `false` and `permission` to `0`; if it is absent, AI uses the requested player's hub permission (the smaller of the level the peer declares and this hub's own permission), while sessions still default to all and raw off. `"sessions": "none"` denies all session reads.
 
 ## 7. Plugin updates
 

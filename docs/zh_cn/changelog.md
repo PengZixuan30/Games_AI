@@ -8,6 +8,18 @@
 
 </div>
 
+## Version 0.8.2
+
+流式传输、旧会话读取与新的工具暴露规则。
+
+- **流式请求**：`response_chat_stream()` 从 SSE 还原完整回复；`ChatParam.request_stream()` 负责单次请求，`stream_response_ai()` 负责完整回合（工具、上下文、持久化）。游戏内 `!!ask` 仍走非流式；`all_ai.<id>.stream` 控制 usage 探测、非流式回退与超时。
+- **CrossServer 流式**：peer 可以发送 `ai_request`、接收 `ai_stream` 事件并用 `ai_cancel` 取消；`hello_ack.features` 宣告 `ai_stream`、`session_api` 与 `tool_call`，旧 peer 不受影响。
+- **旧会话读取**：`games_ai.session_service()` 列出并读取已落盘对话；`session_list` / `session_get` / `session_cancel` 通过 CrossServer 暴露，大记录分块并用 sha256 校验。
+- **缺少 `peer_access` 时的 AI 身份**：通过 `allow_app_id` 接入的应用可以以任意玩家 key 发起 AI；有效等级取它声明的等级与该玩家在 hub 权限中的较小值。显式 `peer_access` 项仍可设 `ai:false` 或压低等级。
+- **会话权限**：`allow_app_id` 服务默认能读会话，但 `raw` 默认关闭；node 与玩家仍按各自权限规则处理，客户端节点内的调用通过 hub 代理。
+- **工具暴露**：hub 标记工具始终优先；peer 上传的未标记工具同名时优先于 hub 未标记工具；hub 未标记工具作兜底。每条对话保存工具清单快照，工具变化时注入一条简短的英文 `user` 说明。
+- **存储与文档**：`ChatHistoryStore` 改为单条长连接 SQLite；三语跨服、工具与配置文档补充 `features`、`peer_access`、`stream` 与新的工具作用域。
+
 ## Version 0.8.1
 
 0.8.0 自更新的修复版本。**运行 0.8.0 或 0.8.0-SNAPSHOT 的实例必须先手动安装一次 0.8.1**（`!!MCDR plugin install -U -y games_ai`），因为坏掉的自加载逻辑正是自更新本身要执行的代码；手动安装这一次之后，自更新恢复正常。
@@ -139,6 +151,8 @@
 - **实例名**：`websocket.name` 留空时按实例目录派生（`<目录名>-<路径哈希前 6 位>`）；想固定集群里的名字就显式设置它。
 - 端口只需在 hub 那台开放。token 明文传输（hub 只存 `sha256` 哈希）；**插件本身只监听明文 `ws://`**，跨公网要让隧道/反向代理提供 TLS（客户端把 `uri` 指向代理的 `wss://` 即可，`wss://` 只能当客户端用）。
 - **Python 3.12 或更高**：代码使用了 PEP 701 的 f-string（在 f-string 表达式里嵌套同种引号的字符串，例如 `f"{server.rtr("games_ai...")}"`），这只有 3.12+ 的解析器接受。这一点对代码来说一直如此；现在 README、测试文档与入口模块顶部的检查都写 3.12（原来写的是 3.11）。模块内部无法给出更友好的提示：解释器若解析不了这个文件，里面一行代码都不会执行。
+
+- **入口模块行数**：加入流式、会话与工具装配之后，入口模块为 **3693 行**；具体逻辑放在新增的 `ai/streaming.py`、`ai/session_service.py`、`cluster/ai_stream.py` 与 `cluster/session_rpc.py` 模块里。
 
 ## Version 0.7.3
 

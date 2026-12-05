@@ -160,3 +160,30 @@ def test_over_a_real_link_the_connection_survives(free_port, tmp_path):
         except Exception:
             pass
         live.stop()
+
+def test_an_oversized_ai_stream_becomes_an_honest_error_event(hub):
+    conn = FakeConnection()
+    frame = {"type": "event", "source": "hub", "target": "node", "action": "ai_stream",
+             "data": {"stream_id": "s1", "client_request_id": "r1", "seq": 5,
+                      "kind": "content_delta", "text": BIG}}
+    assert size_of(frame) > MAX_MESSAGE_SIZE
+    assert hub._send(conn, frame) is True
+    small = json.loads(conn.sent[0])
+    assert small["action"] == "ai_stream" and small["data"]["stream_id"] == "s1"
+    assert small["data"]["seq"] == 5 and small["data"]["kind"] == "error"
+    assert small["data"]["ok"] is False and "too large" in small["data"]["error"]
+    assert size_of(small) < MAX_MESSAGE_SIZE
+
+
+def test_an_oversized_session_chunk_is_shrunk_on_the_node(client):
+    conn = FakeConnection()
+    frame = {"type": "event", "request_id": "n1", "source": "node", "target": "hub",
+             "action": "session_chunk",
+             "data": {"stream_id": "s2", "client_request_id": "r2", "seq": 3,
+                      "kind": "chunk", "text": BIG}}
+    assert size_of(frame) > MAX_MESSAGE_SIZE
+    assert client._send_json(conn, frame) is True
+    small = json.loads(conn.sent[0])
+    assert small["action"] == "session_chunk" and small["data"]["stream_id"] == "s2"
+    assert small["data"]["kind"] == "error" and small["data"]["ok"] is False
+    assert size_of(small) < MAX_MESSAGE_SIZE

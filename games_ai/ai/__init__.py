@@ -19,6 +19,10 @@ from .games_ai_tool import (TOOL_PLUGIN_IDS, get_local_tool_schemas_for_perm,
                             get_plugin_config_perm, get_tool_handler, register_bot_tool,
                             register_tool, reset_all_tools)
 from .register_extra_plugin import REGISTER_PLUGIN_LIST
+from .session_service import (SESSION_API_VERSION, Principal, SessionService, SessionStream,
+                              SessionSummary, attach as attach_session_service,
+                              session_api_version, session_service)
+from .streaming import StreamEvent, StreamSink
 from .tools_interpreter import load_external_tools
 from .tools_stub_files import TOOLS_SKELETON, seed_tools_folder
 
@@ -31,7 +35,7 @@ if TYPE_CHECKING:
     from .chat_param import (ChatParam, NonHistoryChatParam, describe_http_status,
                              register_no_history, set_remote_tool_router, stop_no_history,
                              unregister_no_history)
-    from .openai_api import setup_openai_logging
+    from .openai_api import response_chat_stream, setup_openai_logging
 
 #: Name -> the module that defines it. These modules need a third-party package.
 _LAZY_NAMES = {
@@ -43,6 +47,7 @@ _LAZY_NAMES = {
     "stop_no_history": "chat_param",
     "unregister_no_history": "chat_param",
     "setup_openai_logging": "openai_api",
+    "response_chat_stream": "openai_api",
 }
 #: The same modules by name: ``from .ai import chat_param``.
 _LAZY_MODULES = {"chat_param", "context_table", "openai_api"}
@@ -56,10 +61,13 @@ __all__ = [
     "EXTERNAL_SKILLS_LIST", "REGISTER_PLUGIN_LIST", "TOOL_PLUGIN_IDS", "TOOLS_SKELETON",
     "get_local_tool_schemas_for_perm", "get_plugin_config_perm", "get_tool_handler",
     "load_external_tools", "register_bot_tool", "register_tool", "reset_all_tools",
-    "seed_tools_folder",
+    "seed_tools_folder", "StreamEvent", "StreamSink", "SESSION_API_VERSION", "Principal",
+    "SessionService", "SessionStream", "SessionSummary", "attach_session_service",
+    "session_api_version", "session_service",
     # the names that do (resolved on first use)
     "ChatParam", "NonHistoryChatParam", "describe_http_status", "register_no_history",
     "set_remote_tool_router", "setup_openai_logging", "stop_no_history", "unregister_no_history",
+    "response_chat_stream",
 ]
 
 

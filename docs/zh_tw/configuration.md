@@ -85,6 +85,8 @@
 
 **context_window**（可選）：為該模型覆寫[上下文自動管理](ai-request-pipeline.md#上下文自動管理)所使用的上下文視窗（單位 token）。留空（`null`）時使用上下文視窗表中的數值。對於視窗極大的模型，可作為成本控制開關，例如 `"context_window": 65536`。
 
+**stream**（可選）：單一 AI 的串流設定。`{"enabled": true}` 讓該 AI 走串流路徑；`include_usage`（預設 `"auto"`）控制 usage 探測（`true` / `false` / `"auto"`），`fallback_nonstream`（預設 `true`）在 peer 無法串流時保留非串流請求，`chunk_timeout`（預設 120 秒）是串流請求的 provider 請求/讀取逾時。`enabled` 是為將來的遊戲內串流預留的：本次發布中遊戲內 `!!ask` 仍是非串流；外部 CrossServer peer 只要 hub 宣告 `ai_stream` 就可以請求串流回答。
+
 > [!TIP]
 > 用 `!!ask context --all` 可以看到每個設定的 AI 條目**實際**被用了多少上下文、以及自其對話建立以來累計消耗了多少 token（重啟後仍然累計）（含快取命中率）。若某個 100 萬視窗的模型長期只用到幾萬 token，就說明上面這個覆寫值可以放心調小——視窗越小，壓縮越早介入，長對話的每次請求就越便宜。詳見[上下文檢視](ai-request-pipeline.md#上下文檢視)。
 
@@ -128,6 +130,8 @@ Mineflayer 自主 Bot 代理的設定項。
 - `websocket.auto_enroll` — 本機沒有身份時是否自動向 hub 發出註冊請求（預設 `true`）。
 - `websocket.identity_file` — 自訂本機身份檔案路徑（預設 `config/games_ai/cross_server/identity.json`）。維運寫了哪個檔案就用哪個：該值按原樣使用（相對路徑按工作目錄解析），並且**不會**對舊預設位置做自動遷移。
 - `websocket.name` — 本實例在叢集裡的名字。預設 `""` = 按實例目錄派生：`<實例目錄名>-<路徑雜湊前 6 位>`（如 `survival-9f31ab`），所以同機兩個實例不會撞名，改機器名也不會讓註冊失效。改名字需要重新入網（`!!gamesai node forget` 後再 `node claim`）。
+
+- `websocket.peer_access` — 透過 `allow_app_id` 接入的外部應用程式的可選能力：`{"ai": false, "permission": 0, "sessions": "all", "raw": false, "max_concurrent_streams": 1}`。如果寫了該項，`ai` 預設 `false`、`permission` 預設 `0`；如果不寫，AI 使用請求中玩家在 hub 上的權限（取 peer 宣告等級與 hub 自身權限的較小值），會話仍預設全讀、raw 關閉。`"sessions": "none"` 拒絕所有會話讀取。
 
 ## 7. 外掛更新
 
