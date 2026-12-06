@@ -297,7 +297,11 @@ def response_chat_stream(
         "role": "assistant",
         "content": "".join(content_parts),
     }
-    if reasoning_parts:
+    # DeepSeek's thinking mode requires every assistant history message to carry
+    # ``reasoning_content`` when the request contains tools. Keep the field even when this
+    # particular turn produced no reasoning (for example a tool-only turn), so the next request
+    # does not fail with "reasoning_content ... must be passed back".
+    if reasoning_parts or tools:
         message_data["reasoning_content"] = "".join(reasoning_parts)
     if tool_calls_by_index:
         message_data["tool_calls"] = [

@@ -70,7 +70,7 @@ _DEP_INSTALL_STARTED = False
 
 PLUGIN_METADATA = {
     "id": "games_ai",
-    "version": "0.8.2",
+    "version": "0.8.3",
     "name": "GamesAI",
     "description": {
         "zh_cn": "此插件可以让你在游戏中使用AI",

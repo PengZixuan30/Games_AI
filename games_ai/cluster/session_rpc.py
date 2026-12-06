@@ -18,7 +18,6 @@ import uuid
 
 FEATURE_SESSION_API = "session_api"
 DEFAULT_TIMEOUT = 10.0
-MAX_CONCURRENT_STREAMS = 4
 
 
 _server_ref = None
@@ -27,6 +26,7 @@ _service_of = lambda: None
 _resolve_permission_of = None
 _log = logging.getLogger(__name__)
 
+# Outbound session streams are intentionally unbounded too; see issue #22.
 _OUT_STREAMS: dict[str, "_OutStream"] = {}
 _OUT_LOCK = threading.Lock()
 _PENDING: dict[str, "_Pending"] = {}
@@ -232,8 +232,6 @@ def _start_stream(origin: str, principal, data: dict) -> dict:
         return _reply_error("session_api_unavailable")
     stream_id = "{}#{}".format(hub.name, uuid.uuid4().hex[:12])
     with _OUT_LOCK:
-        if len(_OUT_STREAMS) >= MAX_CONCURRENT_STREAMS:
-            return _reply_error("too_many_streams")
         out = _OutStream(origin, stream_id, str(data.get("client_request_id") or ""), stream, hub)
         _OUT_STREAMS[stream_id] = out
     return {"ok": True, "data": {

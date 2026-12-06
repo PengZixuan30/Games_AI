@@ -14,7 +14,7 @@
 > **GamesAI 插件/模组 QQ 交流群：849544707** — 欢迎加入交流群讨论问题、反馈建议，以及分享 prompt、skills、tools 等配置！
 
 > [!NOTE]
-> 欢迎使用版本 0.8.2！本次加入**流式 AI 传输与会话读取**：`ChatParam` 提供 `request_stream()` / `stream_response_ai()`，底层由 `response_chat_stream()` 适配；CrossServer peer 可使用新的 `ai_request` / `ai_stream` / `ai_cancel` 动作，而游戏内 `!!ask` 仍保持非流式。只读的 `games_ai.session_service()`（跨服时通过 `session_list` / `session_get`）可读取已存对话；通过 `allow_app_id` 接入的外部服务默认能读会话，`raw` 需显式开启。工具暴露改为三层优先（hub 标记、peer 上传、hub 兜底），每条对话保存工具清单快照并在请求前注入一条简短的变更说明。`chat_history` 改为单条长连接 SQLite。详见[跨服连接文档](docs/zh_cn/cross-server.md)与[工具文档](docs/zh_cn/tools.md)。
+> 欢迎使用版本 0.8.3！这是针对 **DeepSeek 思考模式流式请求**的修复版本：流式 assistant 回合现在会在对话历史中保留 `reasoning_content`（即使为空也保留）；带 `tools` 的请求会为恢复的旧历史或旧版本记录补齐该字段。某个没有推理内容的流式回合之后，第二次 `ai_request` 不再返回 HTTP 400。0.8.2 的流式传输、旧会话 API、工具暴露规则与单连接历史存储保持不变。详见[跨服连接文档](docs/zh_cn/cross-server.md)。
 
 <details>
 <summary>目录(点击展示)</summary>

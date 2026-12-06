@@ -8,6 +8,15 @@ English  |  [简体中文](../zh_cn/changelog.md)  |  [繁體中文](../zh_tw/ch
 
 </div>
 
+## Version 0.8.3
+
+A targeted fix for DeepSeek thinking mode over streaming.
+
+- **Streaming history** — `response_chat_stream()` now writes `reasoning_content` (including an empty string) when the request carries tools, so the next request can pass the field back.
+- **Legacy records** — `message_to_json()` preserves an explicitly empty `reasoning_content`; before a request with tools is sent, assistant messages missing the field are normalized to `""` in a request-only copy. Stored history is not rewritten.
+- **Scope** — the non-streaming in-game `!!ask` path is unchanged and no configuration migration is required.
+- **Tests** — added regressions for tool-only streamed turns, empty reasoning preservation, and older histories without the field.
+
 ## Version 0.8.2
 
 Streaming transport, stored-session access and the new tool-exposure rules.

@@ -136,7 +136,7 @@ The important rules:
 - **When a peer drops, the calls waiting for it are woken immediately** and told the outcome is
   unknown ("do not retry") instead of sitting on their timeout.
 
-Optional actions, negotiated through `features` in `hello`/`hello_ack` (the wire version stays 1): `ai_request` / `ai_stream` / `ai_cancel` let a peer ask for a streamed answer, while `session_list` / `session_get` / `session_cancel` expose stored conversations (large records arrive as `session_chunk` events followed by `session_end`). A peer that wants to upload tools must announce `tool_call`; a hub that does not support an optional action answers `{ok:false,error:"unsupported action"}` instead of pretending success.
+Optional actions, negotiated through `features` in `hello`/`hello_ack` (the wire version stays 1): `ai_request` / `ai_stream` / `ai_cancel` let a peer ask for a streamed answer, while `session_list` / `session_get` / `session_cancel` expose stored conversations (large records arrive as `session_chunk` events followed by `session_end`). A peer that wants to upload tools must announce `tool_call`; a hub that does not support an optional action answers `{ok:false,error:"unsupported action"}` instead of pretending success. Streaming events include `reasoning_delta` when the provider returns reasoning; the streamed history keeps `reasoning_content` (empty values included) so thinking-mode providers can replay it when tools are present.
 
 ## Handshake ids
 

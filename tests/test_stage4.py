@@ -11,11 +11,11 @@ from _helpers.pkg import package_text
 
 LANGS = ("zh_cn", "zh_tw", "en_us")
 README_NOTES = {
-    "README.md": ("0.8.2", "docs/en_us/cross-server.md"),
-    "README.zh-CN.md": ("0.8.2", "docs/zh_cn/cross-server.md"),
-    "README.zh-TW.md": ("0.8.2", "docs/zh_tw/cross-server.md"),
+    "README.md": ("0.8.3", "docs/en_us/cross-server.md"),
+    "README.zh-CN.md": ("0.8.3", "docs/zh_cn/cross-server.md"),
+    "README.zh-TW.md": ("0.8.3", "docs/zh_tw/cross-server.md"),
 }
-STALE_VERSIONS = ("0.8.2", "0.8.1", "0.8.0", "0.8.0-SNAPSHOT-9", "0.7.3", "0.7.x", "0.7.0", "SNAPSHOT")
+STALE_VERSIONS = ("0.8.3", "0.8.2", "0.8.1", "0.8.0", "0.8.0-SNAPSHOT-9", "0.7.3", "0.7.x", "0.7.0", "SNAPSHOT")
 EXPECTED_PAGES = {"ai-request-pipeline.md", "architecture.md", "changelog.md", "configuration.md",
                   "cross-server.md", "example.md", "hot-reload.md", "mineflayer-bot.md", "pim.md",
                   "skills.md", "testing.md", "tools.md", "troubleshooting.md"}
@@ -94,24 +94,24 @@ def pim():
     return {lang: _read(_docs_path(lang, "pim.md")) for lang in LANGS}
 
 
-def test_plugin_json_is_0_8_2(manifest):
-    assert manifest["version"].startswith("0.8.2"), \
-        f"plugin.json is 0.8.2 (any snapshot suffix allowed): {manifest['version']}"
+def test_plugin_json_is_0_8_3(manifest):
+    assert manifest["version"].startswith("0.8.3"), \
+        f"plugin.json is 0.8.3 (any snapshot suffix allowed): {manifest['version']}"
 
 
-def test_plugin_metadata_is_0_8_2():
+def test_plugin_metadata_is_0_8_3():
     init_src = _read(os.path.join(REPO_ROOT, "games_ai", "__init__.py"))
 
-    assert '"version": "0.8.2' in init_src, "PLUGIN_METADATA is 0.8.2"
+    assert '"version": "0.8.3' in init_src, "PLUGIN_METADATA is 0.8.3"
 
 
-def test_mcdr_parses_the_metadata_as_0_8_2(manifest):
+def test_mcdr_parses_the_metadata_as_0_8_3(manifest):
     from mcdreforged.plugin.meta.metadata import Metadata
 
     metadata = Metadata(manifest)
 
-    assert str(metadata.version).startswith("0.8.2"), \
-        f"MCDR parses the metadata as 0.8.2: {metadata.version}"
+    assert str(metadata.version).startswith("0.8.3"), \
+        f"MCDR parses the metadata as 0.8.3: {metadata.version}"
 
 
 @pytest.mark.parametrize("lang", LANGS)
@@ -170,8 +170,8 @@ def test_the_code_uses_the_translated_key():
 def test_the_current_changelog_section_comes_first(changelogs, lang):
     versions = re.findall(r"^## Version ([\d.]+)", changelogs[lang], re.M)
 
-    assert versions[:2] == ["0.8.2", "0.8.1"], \
-        f"{lang}: the 0.8.2 section is first, the 0.8.1 fix after it: {versions[:3]}"
+    assert versions[:2] == ["0.8.3", "0.8.2"], \
+        f"{lang}: the 0.8.3 section is first, the 0.8.2 release after it: {versions[:3]}"
 
 
 @pytest.mark.parametrize("lang", LANGS)

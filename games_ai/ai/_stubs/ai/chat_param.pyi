@@ -81,6 +81,14 @@ def message_to_json(msg) -> dict:
     next request. ``reasoning_content`` survives on purpose: providers that return it require it
     back in the tool-call round that produced it.
     """
+def _normalize_reasoning_content(messages: list, tools) -> list:
+    """Give every assistant history message a ``reasoning_content`` when tools are sent.
+
+    Thinking-mode providers (DeepSeek is the documented case) require the field on every
+    assistant message once the request contains ``tools``. Records written by older releases,
+    and streamed turns that produced no reasoning, may lack it entirely. The request gets a
+    shallow normalized copy; the stored history is left untouched.
+    """
 def json_to_message(raw) -> dict | None:
     """The inverse of :func:`message_to_json`; None for anything unusable.
 

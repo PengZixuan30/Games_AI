@@ -29,16 +29,11 @@ def parse_peer_access(raw, *, logger=None, prefix: str = "") -> dict:
             permission = int(entry.get("permission", 0))
         except (TypeError, ValueError):
             permission = 0
-        try:
-            max_streams = int(entry.get("max_concurrent_streams", 1))
-        except (TypeError, ValueError):
-            max_streams = 1
         peer_access[app_id.strip()] = {
             "ai": bool(entry.get("ai", False)),
             "permission": max(0, min(permission, 4)),
             "sessions": sessions,
             "raw": bool(entry.get("raw", False)),
-            "max_concurrent_streams": max(1, min(max_streams, 8)),
         }
     return peer_access
 
@@ -69,8 +64,8 @@ class SyncPluginConfig:
     websocket_name: str = ""
     # Extra handshake ids admitted by this hub on top of ``games_ai_mcdr`` / ``mineflayer_bot``.
     websocket_allow_app_id: list[str] = []
-    # Extra capabilities/limits for an admitted external app: ai, permission, sessions,
-    # raw, max_concurrent_streams. Defaults are conservative for AI and open for sessions
+    # Extra capabilities for an admitted external app: ai, permission, sessions, raw.
+    # Defaults are conservative for AI and open for sessions
     # (allow_app_id is already a trusted boundary; see docs/cross-server.md).
     websocket_peer_access: dict = {}
     # Hub side: how long a token the hub issues stays valid, in hours; -1 = unlimited. The

@@ -357,3 +357,22 @@ def test_response_chat_still_works_unchanged(client, monkeypatch):
     assert usage is not None and usage["total_tokens"] == 3
     assert calls[0]["stream"] is False
     assert "stream_options" not in calls[0]
+
+def test_tools_without_reasoning_keep_an_empty_reasoning_content(client, monkeypatch):
+    tools = [{"type": "function",
+              "function": {"name": "lookup", "parameters": {"type": "object"}}}]
+    stream = FakeStream([
+        chunk([choice({"tool_calls": [
+            {"index": 0, "id": "call_a", "type": "function",
+             "function": {"name": "lookup", "arguments": "{}"}},
+        ]})]),
+        chunk([choice({}, finish_reason="tool_calls")]),
+    ])
+    install_create(monkeypatch, client, [stream])
+
+    message, _usage = response_chat_stream(
+        client, "test-model", [{"role": "user", "content": "go"}], tools=tools)
+
+    assert message.tool_calls is not None
+    assert getattr(message, "reasoning_content", None) == "", message.model_dump()
+    assert message.model_dump().get("reasoning_content") == ""

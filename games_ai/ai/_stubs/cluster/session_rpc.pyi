@@ -4,7 +4,6 @@ from collections.abc import Generator
 
 FEATURE_SESSION_API: str
 DEFAULT_TIMEOUT: float
-MAX_CONCURRENT_STREAMS: int
 _server_ref: Incomplete
 _manager_of: Incomplete
 _service_of: Incomplete

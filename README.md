@@ -14,7 +14,7 @@ English  |  [简体中文](/README.zh-CN.md)  |  [繁體中文](/README.zh-TW.md
 > **GamesAI Plugin/Mod QQ Group: 849544707** — Join us to discuss issues, share feedback, and exchange prompt, skills, tools configurations!
 
 > [!NOTE]
-> Welcome to version 0.8.2! This release adds **streaming AI transport and stored-session access**: `ChatParam` now exposes `request_stream()` / `stream_response_ai()` backed by `response_chat_stream()`, and CrossServer peers can use the new `ai_request` / `ai_stream` / `ai_cancel` actions while the in-game `!!ask` path stays non-streaming. A read-only `games_ai.session_service()` (with `session_list` / `session_get` over CrossServer) exposes stored conversations; an external `allow_app_id` service reads sessions by default, while `raw` stays off unless enabled. Tool exposure now follows three tiers (hub-marked, peer-uploaded, hub fallback), and every conversation stores a tool inventory snapshot that injects one concise change note before a request. `chat_history` uses a single long-lived SQLite connection. See [the cross-server guide](docs/en_us/cross-server.md) and [the tools guide](docs/en_us/tools.md).
+> Welcome to version 0.8.3! This is a bugfix release for **DeepSeek thinking mode over streaming**: streamed assistant turns now keep `reasoning_content` (including an empty value) in the conversation history, and requests that carry `tools` backfill the field on restored or older histories. A second `ai_request` no longer fails with HTTP 400 after a streamed turn without reasoning. The 0.8.2 streaming transport, stored-session API, tool exposure rules and single-connection history storage are unchanged. See [the cross-server guide](docs/en_us/cross-server.md).
 
 <details>
 <summary>Table of Contents (click to expand)</summary>

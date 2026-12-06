@@ -217,11 +217,38 @@ def message_to_json(msg) -> dict:
                 "function": {"name": str(name or ""), "arguments": str(arguments or "")},
             })
         message["tool_calls"] = calls
-    for key in ("tool_call_id", "reasoning_content"):
-        value = source.get(key)
-        if value:
-            message[key] = str(value)
+    tool_call_id = source.get("tool_call_id")
+    if tool_call_id:
+        message["tool_call_id"] = str(tool_call_id)
+    # Keep an explicitly empty ``reasoning_content``: providers in thinking mode distinguish
+    # "field present but empty" from "field absent" when the request carries tools.
+    reasoning_content = source.get("reasoning_content")
+    if reasoning_content is not None:
+        message["reasoning_content"] = str(reasoning_content)
     return message
+
+
+def _normalize_reasoning_content(messages: list, tools) -> list:
+    """Give every assistant history message a ``reasoning_content`` when tools are sent.
+
+    Thinking-mode providers (DeepSeek is the documented case) require the field on every
+    assistant message once the request contains ``tools``. Records written by older releases,
+    and streamed turns that produced no reasoning, may lack it entirely. The request gets a
+    shallow normalized copy; the stored history is left untouched.
+    """
+    if not tools:
+        return messages
+    normalized: list = []
+    for message in messages:
+        role = message.get("role") if isinstance(message, dict) else getattr(message, "role", None)
+        if role != "assistant":
+            normalized.append(message)
+            continue
+        data = message_to_json(message)
+        if not data.get("reasoning_content"):
+            data["reasoning_content"] = ""
+        normalized.append(data)
+    return normalized
 
 
 def json_to_message(raw) -> dict | None:
@@ -2324,6 +2351,7 @@ class ChatParam(BasicChatParam):
 
                 round_no += 1
                 request_messages = system + _merge_adjacent_user_messages(self.response_list)
+                request_messages = _normalize_reasoning_content(request_messages, ai_tools)
                 finish_reason: str | None = None
                 stream_started = False
                 if sink is None:

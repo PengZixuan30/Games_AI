@@ -7,7 +7,7 @@ import pytest
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
 
 import games_ai.ai.chat_param as chat_param_module
-from games_ai.ai.chat_param import ChatParam
+from games_ai.ai.chat_param import ChatParam, message_to_json
 from games_ai.ai.openai_api import ChatStreamDelta
 from games_ai.core.config import plugin_config
 
@@ -188,3 +188,31 @@ def test_stream_failure_after_a_chunk_is_not_retried(env, monkeypatch):
     with pytest.raises(RuntimeError):
         param.stream_response_ai(FakeSource(), None, sink=events.append)
     assert any(e.kind == "error" for e in events), events
+
+def test_old_history_without_reasoning_is_normalized_when_tools_are_sent(env, monkeypatch):
+    param = make_param(env, monkeypatch)
+    param.response_list.extend([
+        {"role": "user", "content": "old question"},
+        {"role": "assistant", "content": "old answer"},
+        {"role": "user", "content": "new question"},
+    ])
+    captured = []
+
+    def fake_stream(client, model, response_list, *, tools=None, **kwargs):
+        captured.extend(response_list)
+        callback = kwargs.get("on_delta")
+        if callback:
+            callback(ChatStreamDelta(kind="finish", finish_reason="stop"))
+        return ChatCompletionMessage.model_validate({"role": "assistant", "content": "new"}), None
+
+    monkeypatch.setattr(chat_param_module, "response_chat_stream", fake_stream)
+    param.stream_response_ai(FakeSource(), None, sink=[])
+
+    assistants = [m for m in captured if (m.get("role") if isinstance(m, dict) else None) == "assistant"]
+    assert assistants, captured
+    assert all(m.get("reasoning_content") == "" for m in assistants), assistants
+
+
+def test_message_to_json_keeps_an_explicitly_empty_reasoning_content():
+    data = message_to_json({"role": "assistant", "content": "x", "reasoning_content": ""})
+    assert data["reasoning_content"] == ""

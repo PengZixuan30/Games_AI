@@ -103,6 +103,8 @@ def _streams() -> dict:
     return _STREAMS
 
 
+# Streaming concurrency is intentionally unbounded (the per-conversation round lock is the
+# only AI limit); the resource/fairness trade-off is tracked in issue #22.
 _STREAMS: dict[str, "_AiStreamSender"] = {}
 _STREAMS_LOCK = threading.Lock()
 

@@ -131,7 +131,7 @@ Mineflayer 自主 Bot 代理的配置项。
 - `websocket.identity_file` — 自定义本机身份文件路径（默认 `config/games_ai/cross_server/identity.json`）。运维写了哪个文件就用哪个：该值按原样使用（相对路径按工作目录解析），并且**不会**对旧默认位置做自动迁移。
 - `websocket.name` — 本实例在集群里的名字。默认 `""` = 按实例目录派生：`<实例目录名>-<路径哈希前 6 位>`（如 `survival-9f31ab`），所以同机两个实例不会撞名，改机器名也不会让注册失效。改名字需要重新入网（`!!gamesai node forget` 后再 `node claim`）。
 
-- `websocket.peer_access` — 通过 `allow_app_id` 接入的外部应用的可选能力：`{"ai": false, "permission": 0, "sessions": "all", "raw": false, "max_concurrent_streams": 1}`。如果写了该项，`ai` 默认 `false`、`permission` 默认 `0`；如果不写，AI 使用请求中玩家在 hub 上的权限（取 peer 声明等级与 hub 自身权限的较小值），会话仍默认全读、raw 关闭。`"sessions": "none"` 拒绝所有会话读取。
+- `websocket.peer_access` — 通过 `allow_app_id` 接入的外部应用的可选能力：`{"ai": false, "permission": 0, "sessions": "all", "raw": false}`。如果写了该项，`ai` 默认 `false`、`permission` 默认 `0`；如果不写，AI 使用请求中玩家在 hub 上的权限（取 peer 声明等级与 hub 自身权限的较小值），会话仍默认全读、raw 关闭。`"sessions": "none"` 拒绝所有会话读取。
 
 ## 7. 插件更新
 

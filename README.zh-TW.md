@@ -14,7 +14,7 @@
 > **GamesAI 插件/模組 QQ 交流群：849544707** — 歡迎加入交流群討論問題、回饋建議，以及分享 prompt、skills、tools 等設定！
 
 > [!NOTE]
-> 歡迎使用版本 0.8.2！本次加入**串流 AI 傳輸與會話讀取**：`ChatParam` 提供 `request_stream()` / `stream_response_ai()`，底層由 `response_chat_stream()` 適配；CrossServer peer 可使用新的 `ai_request` / `ai_stream` / `ai_cancel` 動作，而遊戲內 `!!ask` 仍保持非串流。唯讀的 `games_ai.session_service()`（跨服時透過 `session_list` / `session_get`）可讀取已存對話；透過 `allow_app_id` 接入的外部服務預設能讀會話，`raw` 需顯式開啟。工具暴露改為三層優先（hub 標記、peer 上傳、hub 兜底），每條對話保存工具清單快照並在請求前注入一條簡短的變更說明。`chat_history` 改為單條長連線 SQLite。詳見[跨服連線文件](docs/zh_tw/cross-server.md)與[工具文件](docs/zh_tw/tools.md)。
+> 歡迎使用版本 0.8.3！這是針對 **DeepSeek 思考模式串流請求**的修復版本：串流 assistant 回合現在會在對話歷史中保留 `reasoning_content`（即使為空也保留）；帶 `tools` 的請求會為還原的舊歷史或舊版本記錄補齊該欄位。某個沒有推理內容的串流回合之後，第二次 `ai_request` 不再回傳 HTTP 400。0.8.2 的串流傳輸、舊會話 API、工具暴露規則與單連線歷史儲存保持不變。詳見[跨服連線文件](docs/zh_tw/cross-server.md)。
 
 <details>
 <summary>目錄（點擊展開）</summary>

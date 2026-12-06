@@ -111,7 +111,7 @@ flowchart LR
 - **單幀上限 1 MiB**：超限的幀不會被發出去 —— `reply` 會變成一條簡短的誠實錯誤，串流 `command_reply` 會變成一行誠實說明，其他幀則被丟棄並在發送方日誌裡記一條 warning —— 所以一條過大的輸出不會把鏈路一起打斷。
 - **對端斷鏈時，等它回答的呼叫會被立即喚醒**，收到的是「結果未知、不要重試」，而不是乾等到逾時。
 
-可選動作透過 `hello`/`hello_ack` 的 `features` 協商（線上協定版本仍為 1）：`ai_request` / `ai_stream` / `ai_cancel` 讓 peer 請求串流回答；`session_list` / `session_get` / `session_cancel` 提供舊會話讀取（大記錄以 `session_chunk` 事件分塊，最後 `session_end`）。要上傳 tools 的 peer 還需宣告 `tool_call`；不支援某個可選動作的 hub 會回傳 `{ok:false,error:"unsupported action"}`，不會假裝成功。
+可選動作透過 `hello`/`hello_ack` 的 `features` 協商（線上協定版本仍為 1）：`ai_request` / `ai_stream` / `ai_cancel` 讓 peer 請求串流回答；`session_list` / `session_get` / `session_cancel` 提供舊會話讀取（大記錄以 `session_chunk` 事件分塊，最後 `session_end`）。要上傳 tools 的 peer 還需宣告 `tool_call`；不支援某個可選動作的 hub 會回傳 `{ok:false,error:"unsupported action"}`，不會假裝成功。串流事件在服務商回傳推理時會包含 `reasoning_delta`；串流歷史會保留 `reasoning_content`（包括空值），以便思考模式服務商在帶 tools 時回傳。
 
 ## 握手 ID
 

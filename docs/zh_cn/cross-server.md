@@ -111,7 +111,7 @@ flowchart LR
 - **单帧上限 1 MiB**：超限的帧不会被发出去 —— `reply` 会变成一条简短的诚实错误，流式 `command_reply` 会变成一行诚实说明，其他帧则被丢弃并在发送方日志里记一条 warning —— 所以一条过大的输出不会把链路一起打断。
 - **对端断链时，等它回答的调用会被立即唤醒**，收到的是"结果未知、不要重试"，而不是干等到超时。
 
-可选动作通过 `hello`/`hello_ack` 的 `features` 协商（线上协议版本仍为 1）：`ai_request` / `ai_stream` / `ai_cancel` 让 peer 请求流式回答；`session_list` / `session_get` / `session_cancel` 提供旧会话读取（大记录以 `session_chunk` 事件分块，最后 `session_end`）。要上传 tools 的 peer 还需宣告 `tool_call`；不支持某个可选动作的 hub 会返回 `{ok:false,error:"unsupported action"}`，不会假装成功。
+可选动作通过 `hello`/`hello_ack` 的 `features` 协商（线上协议版本仍为 1）：`ai_request` / `ai_stream` / `ai_cancel` 让 peer 请求流式回答；`session_list` / `session_get` / `session_cancel` 提供旧会话读取（大记录以 `session_chunk` 事件分块，最后 `session_end`）。要上传 tools 的 peer 还需宣告 `tool_call`；不支持某个可选动作的 hub 会返回 `{ok:false,error:"unsupported action"}`，不会假装成功。流式事件在服务商返回推理时会包含 `reasoning_delta`；流式历史会保留 `reasoning_content`（包括空值），以便思考模式服务商在带 tools 时回传。
 
 ## 握手 ID
 
