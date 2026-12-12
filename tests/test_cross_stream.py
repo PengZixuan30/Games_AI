@@ -37,6 +37,10 @@ class FakeParam:
         self.stopped = False
         self.released = False
         self.user = None
+        self.queued = []
+
+    def forced_add_to_response_list(self, type, content):
+        self.queued.append((type, content))
 
     def try_claim_round(self):
         if self.claimed:
@@ -113,6 +117,18 @@ def test_request_is_acked_and_streamed_without_a_chunk_ack(env):
     assert end["ok"] and end["stream_id"] == stream_id, end
     assert all(e["action"] == "ai_stream" for e in hub.events), hub.events
     assert saved and saved[0][0] == "Steve", saved
+    assert params["Steve"].queued == [("user", "hello")], params["Steve"].queued
+
+
+def test_request_content_is_queued_as_a_user_turn(env):
+    hub, manager, saved, params = env
+
+    reply = ai_stream.handle_request(
+        "peer", {"user": "Steve", "content": "  hello  ", "stream": True}, "rid-2")
+
+    assert reply["ok"], reply
+    assert wait_for(lambda: params["Steve"].queued, 3), params
+    assert params["Steve"].queued == [("user", "hello")], params["Steve"].queued
 
 
 def test_busy_is_rejected_before_a_worker_starts(env):
