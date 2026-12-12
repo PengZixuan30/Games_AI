@@ -360,6 +360,10 @@ def _run_request(chat_param, sender: _AiStreamSender, origin: str, data: dict) -
         if use_public is None:
             use_public = not _external_app(origin)
         public = _public_data() if use_public else None
+        # The question only exists on the wire: unlike a local !!ask, nothing has queued it in
+        # the conversation yet. Without this the model would see the previous assistant message
+        # as the latest turn and continue (repeat) it.
+        chat_param.forced_add_to_response_list("user", str(data.get("content") or "").strip())
         chat_param.stream_response_ai(source, public, sink=sender.emit)
         sender.end(ok=True)
     except Exception as exc:
